@@ -1,4 +1,4 @@
-import { getRepertoire, parseAudienceLanguage } from "../../server/schedule-service";
+import { getRepertoire, parseAudienceLanguage } from "../../server/schedule-service.ts";
 
 export default async function repertoire(request: Request) {
   try {

@@ -4,7 +4,7 @@ import {
   InvalidScheduleLanguageError,
   parseAudienceLanguage,
   parseRequestedDates,
-} from "../../server/schedule-service";
+} from "../../server/schedule-service.ts";
 
 export default async function schedule(request: Request) {
   try {
