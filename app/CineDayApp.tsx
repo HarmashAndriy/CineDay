@@ -160,9 +160,9 @@ function SiteHeader({
 }) {
   return (
     <header className="topbar">
-      <a className="brand" href="/" aria-label={text(language, "Кінодень — на головну", "Kinoden — home")}>
-        <span className="brand-mark" aria-hidden="true">{language === "uk" ? "К" : "K"}</span>
-        <span>{language === "uk" ? "Кінодень" : "Kinoden"}</span>
+      <a className="brand" href="/" aria-label={text(language, "Кінодень — на головну", "CineDay — home")}>
+        <span className="brand-mark" aria-hidden="true">{language === "uk" ? "К" : "C"}</span>
+        <span>{language === "uk" ? "Кінодень" : "CineDay"}</span>
       </a>
       <nav className="header-nav" aria-label={text(language, "Основна навігація", "Main navigation")}>
         <a className={activePage === "schedule" ? "active" : ""} href="/" aria-current={activePage === "schedule" ? "page" : undefined}>
@@ -354,7 +354,7 @@ function SchedulePage({
     document.title = text(
       language,
       "Кінодень — кіно українською у Варшаві",
-      "Kinoden — films in English in Warsaw",
+      "CineDay — films in English in Warsaw",
     );
   }, [language]);
 
@@ -616,7 +616,7 @@ function RepertoirePage({
     document.title = text(
       language,
       "Репертуар українською у Варшаві — Кінодень",
-      "English-language repertoire in Warsaw — Kinoden",
+      "English-language repertoire in Warsaw — CineDay",
     );
     const controller = new AbortController();
 
