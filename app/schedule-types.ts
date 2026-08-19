@@ -33,7 +33,7 @@ export type Movie = {
 };
 
 export type ProviderStatus = {
-  name: "Cinema City" | "Multikino";
+  name: "Cinema City" | "Multikino" | "Helios";
   status: "ok" | "partial" | "error";
 };
 

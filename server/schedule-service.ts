@@ -13,6 +13,10 @@ const CINEMA_CITY_API = "https://www.cinema-city.pl/pl/data-api-service/v1/quick
 const CINEMA_CITY_ORIGIN = "https://www.cinema-city.pl";
 const MULTIKINO_API = "https://www.multikino.pl/api/microservice";
 const MULTIKINO_ORIGIN = "https://www.multikino.pl";
+const HELIOS_API = "https://api.helios.pl/api/v1";
+const HELIOS_REPERTOIRE_URL = "https://helios.pl/warszawa/kino-helios-blue-city/repertuar";
+const HELIOS_BLUE_CITY_ID = "26";
+const HELIOS_BLUE_CITY_SOURCE_ID = "4ca060df-c4f2-4157-8905-bf46527aae58";
 const WIKIDATA_API = "https://www.wikidata.org/w/api.php";
 const CACHE_TTL_MS = 2 * 60 * 1000;
 const TITLE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -86,6 +90,13 @@ const MULTIKINO_CINEMAS: Record<CityId, Cinema[]> = {
   krakow: [],
 };
 
+const HELIOS_BLUE_CITY: Cinema = {
+  id: HELIOS_BLUE_CITY_ID,
+  name: "Helios Blue City",
+  shortName: "Blue City",
+  address: "Aleje Jerozolimskie 179",
+};
+
 const GENRES: Record<string, Record<AudienceLanguage, string>> = {
   action: { uk: "Екшн", en: "Action" },
   adventure: { uk: "Пригоди", en: "Adventure" },
@@ -100,6 +111,24 @@ const GENRES: Record<string, Record<AudienceLanguage, string>> = {
   mystery: { uk: "Детектив", en: "Mystery" },
   romance: { uk: "Романтика", en: "Romance" },
   "sci-fi": { uk: "Фантастика", en: "Sci-Fi" },
+  thriller: { uk: "Трилер", en: "Thriller" },
+};
+
+const HELIOS_GENRES: Record<string, Record<AudienceLanguage, string>> = {
+  akcja: { uk: "Екшн", en: "Action" },
+  animowany: { uk: "Анімація", en: "Animation" },
+  biograficzny: { uk: "Біографічний", en: "Biography" },
+  dokumentalny: { uk: "Документальний", en: "Documentary" },
+  dramat: { uk: "Драма", en: "Drama" },
+  familijny: { uk: "Сімейний", en: "Family" },
+  fantasy: { uk: "Фентезі", en: "Fantasy" },
+  horror: { uk: "Жахи", en: "Horror" },
+  komedia: { uk: "Комедія", en: "Comedy" },
+  kryminał: { uk: "Кримінальний", en: "Crime" },
+  musical: { uk: "Мюзикл", en: "Musical" },
+  przygodowy: { uk: "Пригоди", en: "Adventure" },
+  romans: { uk: "Романтика", en: "Romance" },
+  "science fiction": { uk: "Фантастика", en: "Sci-Fi" },
   thriller: { uk: "Трилер", en: "Thriller" },
 };
 
@@ -175,8 +204,54 @@ type MultikinoResponse = {
   responseCode?: number;
 };
 
+type HeliosMovie = {
+  id: number;
+  sourceId: string;
+  title: string;
+  titleOriginal?: string | null;
+  duration?: number | null;
+  flags?: Array<{ name?: string }>;
+  genres?: Array<{ name?: string }>;
+  posterPhoto?: { url?: string | null };
+};
+
+type HeliosMoviePrint = {
+  printRelease?: string | null;
+  printType?: string | null;
+  soundType?: string | null;
+  speakingTypeLabel?: string | null;
+};
+
+type HeliosScreeningMovie = {
+  movie: HeliosMovie;
+  moviePrint?: HeliosMoviePrint;
+};
+
+type HeliosScreening = {
+  timeFrom: string;
+  sourceId: string;
+  cinemaSourceId: string;
+  screeningMovies?: HeliosScreeningMovie[];
+};
+
+type HeliosResponse = {
+  data?: {
+    screenings?: Record<string, Record<string, { screenings?: HeliosScreening[] }>>;
+  };
+};
+
+type HeliosMovieDetails = {
+  country?: string | null;
+  productionYear?: number | null;
+  titleOriginal?: string | null;
+};
+
+type HeliosMovieDetailsResponse = {
+  data?: HeliosMovieDetails;
+};
+
 type RawShowing = {
-  provider: "Cinema City" | "Multikino";
+  provider: "Cinema City" | "Multikino" | "Helios";
   filmId: string;
   title: string;
   posterUrl?: string;
@@ -207,6 +282,7 @@ type WikidataResponse = {
 
 const scheduleCache = new Map<string, CacheEntry>();
 const titleCache = new Map<string, { expiresAt: number; value: string | null }>();
+const heliosMovieCache = new Map<number, { expiresAt: number; value: HeliosMovieDetails | null }>();
 
 export class InvalidScheduleDateError extends Error {}
 export class InvalidScheduleLanguageError extends Error {}
@@ -280,6 +356,19 @@ async function fetchJson<T>(url: string, init?: RequestInit) {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if (!response.ok) throw new Error(`Upstream request failed with ${response.status}`);
     return await response.json() as T;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchText(url: string, init?: RequestInit) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    if (!response.ok) throw new Error(`Upstream request failed with ${response.status}`);
+    return await response.text();
   } finally {
     clearTimeout(timeout);
   }
@@ -397,6 +486,47 @@ export function classifyMultikinoLanguage(
   return null;
 }
 
+function heliosLanguageText(item: HeliosScreeningMovie) {
+  return [
+    item.moviePrint?.speakingTypeLabel,
+    item.moviePrint?.printRelease,
+    ...(item.movie.flags ?? []).map((flag) => flag.name),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+function isEnglishLanguageCountry(country: string | null | undefined) {
+  return /(?:^|[,/])\s*(?:usa|stany zjednoczone|wielka brytania|kanada|australia|nowa zelandia|irlandia)\b/i
+    .test(country ?? "");
+}
+
+function isPotentialHeliosOriginal(item: HeliosScreeningMovie) {
+  const languageText = heliosLanguageText(item);
+  return /(?:\/ORG\b|\/NAP\b|\borygina|\bnapisy\b)/i.test(languageText);
+}
+
+function classifyHeliosLanguage(
+  item: HeliosScreeningMovie,
+  audienceLanguage: AudienceLanguage,
+  details?: HeliosMovieDetails | null,
+): LanguageType | null {
+  const languageText = heliosLanguageText(item);
+  const isUkrainian = /(?:\bukr\b|\bua\b|ukraiń|ukrainian|україн)/i.test(languageText);
+
+  if (audienceLanguage === "uk") {
+    if (!isUkrainian) return null;
+    return /napis/i.test(languageText) ? "subtitles" : "dubbed";
+  }
+
+  if (isUkrainian) return null;
+  const isExplicitEnglish = /(?:\beng\b|\ben\b|angielsk|english)/i.test(languageText);
+  if (isExplicitEnglish) return /napis|subtit/i.test(languageText) ? "subtitles" : "dubbed";
+  if (isPotentialHeliosOriginal(item) && isEnglishLanguageCountry(details?.country)) return "original";
+  return null;
+}
+
 function isUpcoming(startsAt: string) {
   const warsawNow = datePartsInWarsaw();
   const date = startsAt.slice(0, 10);
@@ -441,6 +571,34 @@ function safeMultikinoBookingUrl(value: string | null | undefined) {
   return null;
 }
 
+function safeHeliosBookingUrl(value: string) {
+  try {
+    const url = new URL(value.replaceAll("&amp;", "&"));
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "bilety.helios.pl" ||
+      !/^\/screen\/[0-9a-f-]{36}$/i.test(url.pathname) ||
+      url.searchParams.get("cinemaId") !== HELIOS_BLUE_CITY_SOURCE_ID ||
+      !/^[0-9a-f-]{36}$/i.test(url.searchParams.get("item_id") ?? "") ||
+      !/^\d+$/.test(url.searchParams.get("item_source_id") ?? "")
+    ) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function heliosBookingLinks(html: string) {
+  const links = new Map<string, string>();
+  for (const match of html.matchAll(/href="(https:\/\/bilety\.helios\.pl\/screen\/[^"#]+)"/gi)) {
+    const bookingUrl = safeHeliosBookingUrl(match[1]);
+    if (!bookingUrl) continue;
+    const sessionId = new URL(bookingUrl).pathname.split("/").at(-1);
+    if (sessionId) links.set(sessionId, bookingUrl);
+  }
+  return links;
+}
+
 function safePosterUrl(value: string | null | undefined, allowedHostname: string) {
   if (!value) return undefined;
   try {
@@ -475,7 +633,7 @@ function looksLikeFilmDescription(value: string | undefined) {
 async function resolveDisplayTitle(row: RawShowing, audienceLanguage: AudienceLanguage) {
   const cleanTitle = normalizeSourceTitle(row.title);
   if (audienceLanguage === "uk" && containsUkrainianLetters(cleanTitle)) return cleanTitle;
-  if (audienceLanguage === "en" && row.provider === "Cinema City") return cleanTitle;
+  if (audienceLanguage === "en" && (row.provider === "Cinema City" || row.provider === "Helios")) return cleanTitle;
 
   const overrides = audienceLanguage === "uk" ? UKRAINIAN_TITLE_OVERRIDES : ENGLISH_TITLE_OVERRIDES;
   const override = overrides[normalizedTitleKey(cleanTitle)];
@@ -554,6 +712,13 @@ function multikinoGenre(genres: unknown[] | undefined, audienceLanguage: Audienc
     return [];
   });
   return labels.slice(0, 2).join(", ") || (audienceLanguage === "uk" ? "Фільм" : "Film");
+}
+
+function heliosGenre(genres: HeliosMovie["genres"], audienceLanguage: AudienceLanguage) {
+  const labels = (genres ?? [])
+    .map((genre) => genre.name && HELIOS_GENRES[genre.name.toLowerCase()]?.[audienceLanguage])
+    .filter((genre): genre is string => Boolean(genre));
+  return [...new Set(labels)].slice(0, 2).join(", ") || (audienceLanguage === "uk" ? "Фільм" : "Film");
 }
 
 function providerStatus(name: ProviderStatus["name"], fulfilled: number, total: number): ProviderStatus {
@@ -715,6 +880,96 @@ async function fetchMultikino(
   };
 }
 
+async function getHeliosMovieDetails(movieId: number) {
+  const cached = heliosMovieCache.get(movieId);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  const response = await fetchJson<HeliosMovieDetailsResponse>(`${HELIOS_API}/movies/${movieId}`, {
+    headers: { Accept: "application/json" },
+  });
+  const value = response.data ?? null;
+  heliosMovieCache.set(movieId, { value, expiresAt: Date.now() + TITLE_CACHE_TTL_MS });
+  return value;
+}
+
+async function fetchHelios(
+  dates: string[],
+  audienceLanguage: AudienceLanguage,
+): Promise<ProviderBatch> {
+  let response: HeliosResponse;
+  let bookingLinks: Map<string, string>;
+  try {
+    const [scheduleResponse, repertoireHtml] = await Promise.all([
+      fetchJson<HeliosResponse>(`${HELIOS_API}/cinemas/${HELIOS_BLUE_CITY_ID}/screenings`, {
+        headers: { Accept: "application/json" },
+      }),
+      fetchText(HELIOS_REPERTOIRE_URL, { headers: { Accept: "text/html" } }),
+    ]);
+    response = scheduleResponse;
+    bookingLinks = heliosBookingLinks(repertoireHtml);
+    if (bookingLinks.size === 0) throw new Error("Helios booking links are unavailable");
+  } catch {
+    return { rows: [], status: { name: "Helios", status: "error" } };
+  }
+
+  const screeningsByDate = response.data?.screenings ?? {};
+  const candidates = dates.flatMap((date) =>
+    Object.values(screeningsByDate[date] ?? {}).flatMap((group) =>
+      (group.screenings ?? []).flatMap((screening) =>
+        (screening.screeningMovies ?? []).map((item) => ({ screening, item })),
+      ),
+    ),
+  );
+
+  const detailMovieIds = audienceLanguage === "en"
+    ? [...new Set(candidates
+      .filter(({ item }) => isPotentialHeliosOriginal(item) || /(?:\beng\b|\ben\b|angielsk|english)/i.test(heliosLanguageText(item)))
+      .map(({ item }) => item.movie.id))]
+    : [];
+  const detailJobs = detailMovieIds.map((movieId) => async () =>
+    [movieId, await getHeliosMovieDetails(movieId)] as const,
+  );
+  const settledDetails = await settleJobs(detailJobs);
+  const fulfilledDetails = settledDetails.filter(
+    (result): result is PromiseFulfilledResult<readonly [number, HeliosMovieDetails | null]> => result.status === "fulfilled",
+  );
+  const detailsByMovie = new Map(fulfilledDetails.map((result) => result.value));
+
+  const rows = candidates.flatMap(({ screening, item }): RawShowing[] => {
+    const details = detailsByMovie.get(item.movie.id);
+    const languageType = classifyHeliosLanguage(item, audienceLanguage, details);
+    const bookingUrl = bookingLinks.get(screening.sourceId);
+    if (!languageType || !bookingUrl || !isUpcoming(screening.timeFrom)) return [];
+
+    const englishTitle = details?.titleOriginal?.trim() || item.movie.titleOriginal?.trim();
+    const title = audienceLanguage === "en" ? englishTitle : item.movie.title.trim();
+    if (!title) return [];
+
+    const startsAt = screening.timeFrom.replace(" ", "T");
+    return [{
+      provider: "Helios",
+      filmId: String(item.movie.id),
+      title,
+      posterUrl: safePosterUrl(item.movie.posterPhoto?.url, "img.helios.pl"),
+      genre: heliosGenre(item.movie.genres, audienceLanguage),
+      releaseYear: details?.productionYear,
+      runtimeMinutes: item.movie.duration,
+      cinema: HELIOS_BLUE_CITY,
+      languageType,
+      showtime: {
+        time: screening.timeFrom.slice(11, 16),
+        date: screening.timeFrom.slice(0, 10),
+        startsAt,
+        bookingUrl,
+        sessionId: screening.sourceId,
+      },
+    }];
+  });
+
+  const status = providerStatus("Helios", 2 + fulfilledDetails.length, 2 + detailJobs.length);
+  return { rows: await localizeRows(rows, audienceLanguage), status };
+}
+
 function runtimeLabel(minutes: number | null | undefined, audienceLanguage: AudienceLanguage) {
   if (!minutes || minutes < 1) return audienceLanguage === "uk" ? "Тривалість не вказана" : "Runtime unavailable";
   const hours = Math.floor(minutes / 60);
@@ -825,11 +1080,12 @@ export async function getSchedule(
   const cached = scheduleCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
-  const [cinemaCity, multikino] = await Promise.all([
+  const [cinemaCity, multikino, helios] = await Promise.all([
     fetchCinemaCity(dates, audienceLanguage, city),
     city === "warsaw" ? fetchMultikino(dates, audienceLanguage, city) : Promise.resolve(null),
+    city === "warsaw" ? fetchHelios(dates, audienceLanguage) : Promise.resolve(null),
   ]);
-  const batches = multikino ? [cinemaCity, multikino] : [cinemaCity];
+  const batches = [cinemaCity, multikino, helios].filter((batch): batch is ProviderBatch => Boolean(batch));
 
   if (batches.every((batch) => batch.status.status === "error")) {
     throw new Error("Live cinema schedules are temporarily unavailable");
