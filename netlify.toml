@@ -1,7 +1,6 @@
 [build]
   command = "pnpm run build"
   publish = "dist"
-  edge_functions = "netlify/edge-functions"
 
 [build.environment]
   NODE_VERSION = "22"
@@ -10,14 +9,6 @@
 [functions]
   directory = "netlify/functions"
   node_bundler = "esbuild"
-
-[[edge_functions]]
-  path = "/api/repertoire"
-  function = "repertoire"
-
-[[edge_functions]]
-  path = "/api/schedule"
-  function = "schedule"
 
 [[redirects]]
   from = "/api/repertoire"

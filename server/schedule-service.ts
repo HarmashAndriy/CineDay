@@ -6,7 +6,7 @@ import type {
   ProviderStatus,
   ScheduleResponse,
   Showtime,
-} from "../app/schedule-types.ts";
+} from "../app/schedule-types";
 
 const CINEMA_CITY_API = "https://www.cinema-city.pl/pl/data-api-service/v1/quickbook/10103";
 const CINEMA_CITY_ORIGIN = "https://www.cinema-city.pl";
