@@ -1,4 +1,12 @@
 const MULTIKINO_API = "https://www.multikino.pl/api/microservice";
+const MULTIKINO_ORIGIN = "https://www.multikino.pl";
+const BROWSER_HEADERS = {
+  Accept: "application/json, text/plain, */*",
+  "Accept-Language": "pl-PL,pl;q=0.9,en;q=0.8",
+  Origin: MULTIKINO_ORIGIN,
+  Referer: `${MULTIKINO_ORIGIN}/`,
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+};
 
 function cookieDetails(response: Response) {
   const headers = response.headers as Headers & { getSetCookie?: () => string[] };
@@ -36,11 +44,11 @@ function tomorrowInWarsaw() {
 
 export async function handler() {
   try {
-    const authResponse = await fetch(`${MULTIKINO_API}/auth/token`, {
+    let authResponse = await fetch(`${MULTIKINO_API}/auth/token`, {
       method: "POST",
       headers: { Accept: "application/json" },
     });
-    const cookie = cookieDetails(authResponse);
+    let cookie = cookieDetails(authResponse);
     const diagnostics: Record<string, unknown> = {
       runtime: process.version,
       authStatus: authResponse.status,
@@ -50,7 +58,42 @@ export async function handler() {
       microservicesTokenPresent: cookie.cookies.includes("microservicesToken="),
     };
 
-    if (authResponse.ok && diagnostics.microservicesTokenPresent) {
+    if (!authResponse.ok) {
+      authResponse = await fetch(`${MULTIKINO_API}/auth/token`, {
+        method: "POST",
+        headers: BROWSER_HEADERS,
+      });
+      cookie = cookieDetails(authResponse);
+      diagnostics.browserAuthStatus = authResponse.status;
+      diagnostics.browserCookieNames = cookie.names;
+      diagnostics.browserTokenPresent = cookie.cookies.includes("microservicesToken=");
+    }
+
+    if (!authResponse.ok) {
+      const landingResponse = await fetch(MULTIKINO_ORIGIN, {
+        headers: {
+          ...BROWSER_HEADERS,
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+      });
+      const landingCookie = cookieDetails(landingResponse);
+      diagnostics.landingStatus = landingResponse.status;
+      diagnostics.landingCookieNames = landingCookie.names;
+
+      authResponse = await fetch(`${MULTIKINO_API}/auth/token`, {
+        method: "POST",
+        headers: {
+          ...BROWSER_HEADERS,
+          Cookie: landingCookie.cookies,
+        },
+      });
+      cookie = cookieDetails(authResponse);
+      diagnostics.bootstrappedAuthStatus = authResponse.status;
+      diagnostics.bootstrappedCookieNames = cookie.names;
+      diagnostics.bootstrappedTokenPresent = cookie.cookies.includes("microservicesToken=");
+    }
+
+    if (authResponse.ok && cookie.cookies.includes("microservicesToken=")) {
       const query = new URLSearchParams({
         showingDate: tomorrowInWarsaw(),
         minEmbargoLevel: "2",
