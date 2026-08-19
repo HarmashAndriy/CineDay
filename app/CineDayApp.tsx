@@ -1,0 +1,734 @@
+"use client";
+
+import Skeleton from "react-loading-skeleton";
+import { useEffect, useMemo, useState } from "react";
+import type { AudienceLanguage, LanguageType, Movie, ScheduleResponse } from "./schedule-types";
+
+type Selection = "today" | "tomorrow" | "weekend" | "custom";
+type DatePreference = { selection: Selection; customDate: string };
+type ActivePage = "schedule" | "repertoire";
+type ShowtimeDateMode = "none" | "weekday" | "date";
+
+const DAY_MS = 86_400_000;
+const STORAGE_KEY = "kinoden:selected-date:v1";
+const LANGUAGE_STORAGE_KEY = "kinoden:language:v1";
+
+function text(language: AudienceLanguage, ukrainian: string, english: string) {
+  return language === "uk" ? ukrainian : english;
+}
+
+function locale(language: AudienceLanguage) {
+  return language === "uk" ? "uk-UA" : "en-GB";
+}
+
+function addDays(date: Date, days: number) {
+  const next = new Date(date);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+function toLocalIso(date: Date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+function fromLocalIso(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function sentenceCase(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function longDate(date: Date, language: AudienceLanguage) {
+  return sentenceCase(
+    new Intl.DateTimeFormat(locale(language), {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    }).format(date),
+  );
+}
+
+function shortDate(date: Date, language: AudienceLanguage) {
+  return new Intl.DateTimeFormat(locale(language), {
+    day: "numeric",
+    month: "short",
+  })
+    .format(date)
+    .replace(".", "");
+}
+
+function shortWeekday(value: string, language: AudienceLanguage) {
+  return sentenceCase(
+    new Intl.DateTimeFormat(locale(language), { weekday: "short" })
+      .format(fromLocalIso(value))
+      .replace(".", ""),
+  );
+}
+
+function updatedTime(value: string, language: AudienceLanguage) {
+  return new Intl.DateTimeFormat(locale(language), {
+    timeZone: "Europe/Warsaw",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+function movieWord(count: number, language: AudienceLanguage) {
+  if (language === "en") return count === 1 ? "film" : "films";
+  const lastTwo = count % 100;
+  const last = count % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return "фільмів";
+  if (last === 1) return "фільм";
+  if (last >= 2 && last <= 4) return "фільми";
+  return "фільмів";
+}
+
+function sessionWord(count: number, language: AudienceLanguage) {
+  if (language === "en") return count === 1 ? "showtime" : "showtimes";
+  const lastTwo = count % 100;
+  const last = count % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return "сеансів";
+  if (last === 1) return "сеанс";
+  if (last >= 2 && last <= 4) return "сеанси";
+  return "сеансів";
+}
+
+function cinemaWord(count: number, language: AudienceLanguage) {
+  if (language === "en") return count === 1 ? "cinema" : "cinemas";
+  const lastTwo = count % 100;
+  const last = count % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return "кінотеатрів";
+  if (last === 1) return "кінотеатр";
+  if (last >= 2 && last <= 4) return "кінотеатри";
+  return "кінотеатрів";
+}
+
+function languageLabel(type: LanguageType, language: AudienceLanguage) {
+  if (language === "en") {
+    if (type === "dubbed") return "English dub";
+    if (type === "subtitles") return "English subtitles";
+    return "English audio";
+  }
+  if (type === "dubbed") return "UA дубляж";
+  if (type === "subtitles") return "UA субтитри";
+  return "UA оригінал";
+}
+
+function readLanguage(): AudienceLanguage {
+  return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "en" ? "en" : "uk";
+}
+
+function upcomingWeekend(today: Date) {
+  const weekday = today.getDay();
+  const daysUntilSaturday = weekday === 6 ? 0 : weekday === 0 ? 6 : 6 - weekday;
+  const saturday = addDays(today, daysUntilSaturday);
+  return { saturday, sunday: addDays(saturday, 1) };
+}
+
+function readDatePreference(minDate: string, maxDate: string): DatePreference {
+  const fallback: DatePreference = { selection: "today", customDate: minDate };
+
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (!saved) return fallback;
+
+    const parsed = JSON.parse(saved) as Partial<DatePreference>;
+    const selection = parsed.selection && ["today", "tomorrow", "weekend", "custom"].includes(parsed.selection)
+      ? parsed.selection
+      : fallback.selection;
+    const customDate = parsed.customDate && parsed.customDate >= minDate && parsed.customDate <= maxDate
+      ? parsed.customDate
+      : fallback.customDate;
+
+    return { selection, customDate };
+  } catch {
+    return fallback;
+  }
+}
+
+function SiteHeader({
+  activePage,
+  language,
+  onLanguageChange,
+}: {
+  activePage: ActivePage;
+  language: AudienceLanguage;
+  onLanguageChange: (language: AudienceLanguage) => void;
+}) {
+  return (
+    <header className="topbar">
+      <a className="brand" href="/" aria-label={text(language, "Кінодень — на головну", "Kinoden — home")}>
+        <span className="brand-mark" aria-hidden="true">{language === "uk" ? "К" : "K"}</span>
+        <span>{language === "uk" ? "Кінодень" : "Kinoden"}</span>
+      </a>
+      <nav className="header-nav" aria-label={text(language, "Основна навігація", "Main navigation")}>
+        <a className={activePage === "schedule" ? "active" : ""} href="/" aria-current={activePage === "schedule" ? "page" : undefined}>
+          {text(language, "Сеанси", "Showtimes")}
+        </a>
+        <a className={activePage === "repertoire" ? "active" : ""} href="/repertuar" aria-current={activePage === "repertoire" ? "page" : undefined}>
+          {text(language, "Репертуар", "Repertoire")}
+        </a>
+      </nav>
+      <div className="language-switcher" role="group" aria-label={text(language, "Мова сайту й сеансів", "Site and showtime language")}>
+        {(["uk", "en"] as const).map((value) => (
+          <button
+            className={language === value ? "active" : ""}
+            type="button"
+            aria-pressed={language === value}
+            onClick={() => onLanguageChange(value)}
+            key={value}
+          >
+            {value === "uk" ? "UA" : "EN"}
+          </button>
+        ))}
+      </div>
+      <div className="location-chip" aria-label={text(language, "Місто: Варшава", "City: Warsaw")}>
+        <span className="location-dot" aria-hidden="true" />
+        {text(language, "Варшава", "Warsaw")}
+      </div>
+    </header>
+  );
+}
+
+function LoadingCards({ language }: { language: AudienceLanguage }) {
+  return (
+    <div className="loading-grid" role="status" aria-live="polite">
+      <span className="sr-only">{text(language, "Оновлюємо живий розклад…", "Updating the live schedule…")}</span>
+      {[0, 1].map((item) => (
+        <article className="movie-card loading-card" key={item}>
+          <Skeleton height={250} borderRadius={0} baseColor="#17191e" highlightColor="#22252c" />
+          <div className="movie-content">
+            <Skeleton width="66%" height={25} baseColor="#1d2026" highlightColor="#292d35" />
+            <Skeleton width="42%" height={12} baseColor="#1d2026" highlightColor="#292d35" />
+            <div className="loading-cinema">
+              <Skeleton width="48%" height={14} baseColor="#1d2026" highlightColor="#292d35" />
+              <Skeleton width="82%" height={42} borderRadius={11} baseColor="#1d2026" highlightColor="#292d35" />
+            </div>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function MovieCard({
+  movie,
+  dateMode,
+  collapsible = false,
+  language,
+}: {
+  movie: Movie;
+  dateMode: ShowtimeDateMode;
+  collapsible?: boolean;
+  language: AudienceLanguage;
+}) {
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [screeningsOpen, setScreeningsOpen] = useState(false);
+  const hasPoster = Boolean(movie.posterUrl && !posterFailed);
+  const showtimeCount = movie.screenings.reduce((total, screening) => total + screening.showtimes.length, 0);
+  const cinemaCount = new Set(movie.screenings.map((screening) => screening.cinema)).size;
+  const cinemaRows = (
+    <div className="cinema-list">
+      {movie.screenings.map((screening) => (
+        <section className="cinema-row" key={`${movie.id}-${screening.cinema}-${screening.languageType}`}>
+          <div className="cinema-line">
+            <div className="cinema-name">
+              <strong>{screening.cinema}</strong>
+              <span>{screening.address}</span>
+            </div>
+            <span className="language-badge">{languageLabel(screening.languageType, language)}</span>
+          </div>
+          <div className="showtimes" aria-label={`${text(language, "Сеанси", "Showtimes at")} ${screening.cinema}`}>
+            {screening.showtimes.map((showtime) => (
+              <a
+                href={showtime.bookingUrl}
+                key={showtime.sessionId}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`${movie.title}, ${screening.cinema}, ${dateMode === "weekday" ? `${shortWeekday(showtime.date, language)}, ` : dateMode === "date" ? `${shortDate(fromLocalIso(showtime.date), language)}, ` : ""}${showtime.time}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
+              >
+                {dateMode !== "none" && (
+                  <span className={`showtime-day ${dateMode === "date" ? "showtime-date" : ""}`}>
+                    {dateMode === "weekday" ? shortWeekday(showtime.date, language) : shortDate(fromLocalIso(showtime.date), language)}
+                  </span>
+                )}
+                <span>{showtime.time}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+
+  return (
+    <article className="movie-card" id={movie.id}>
+      <div
+        className={`poster poster-${movie.posterTone} ${hasPoster ? "poster-has-image" : ""}`}
+        {...(!hasPoster ? { role: "img", "aria-label": text(language, `Постер фільму «${movie.title}»`, `Poster for “${movie.title}”`) } : {})}
+      >
+        {hasPoster ? (
+          <>
+            <img className="poster-backdrop" src={movie.posterUrl} alt="" aria-hidden="true" />
+            <img
+              className="poster-image"
+              src={movie.posterUrl}
+              alt={text(language, `Обкладинка фільму «${movie.title}»`, `Cover for “${movie.title}”`)}
+              loading="lazy"
+              decoding="async"
+              onError={() => setPosterFailed(true)}
+            />
+          </>
+        ) : (
+          <>
+            <span className="poster-overline">{movie.posterEyebrow}</span>
+            <strong>{movie.posterTitle}</strong>
+          </>
+        )}
+      </div>
+
+      <div className="movie-content">
+        <div className="movie-title-row">
+          <div>
+            <h3>{movie.title}</h3>
+            <p>{movie.genre} · {movie.runtime}</p>
+          </div>
+        </div>
+
+        {collapsible ? (
+          <div className={`screenings-disclosure ${screeningsOpen ? "open" : ""}`}>
+            <button
+              className="screenings-summary"
+              type="button"
+              aria-expanded={screeningsOpen}
+              aria-controls={`${movie.id}-screenings`}
+              onClick={() => setScreeningsOpen((open) => !open)}
+            >
+              <span>{showtimeCount} {sessionWord(showtimeCount, language)} · {cinemaCount} {cinemaWord(cinemaCount, language)}</span>
+              <span className="disclosure-chevron" aria-hidden="true" />
+            </button>
+            <div
+              className="screenings-panel"
+              id={`${movie.id}-screenings`}
+              aria-hidden={!screeningsOpen}
+              inert={!screeningsOpen}
+            >
+              {cinemaRows}
+            </div>
+          </div>
+        ) : cinemaRows}
+      </div>
+    </article>
+  );
+}
+
+function SchedulePage({
+  language,
+  onLanguageChange,
+}: {
+  language: AudienceLanguage;
+  onLanguageChange: (language: AudienceLanguage) => void;
+}) {
+  const today = useMemo(() => {
+    const current = new Date();
+    return new Date(current.getFullYear(), current.getMonth(), current.getDate());
+  }, []);
+  const tomorrow = useMemo(() => addDays(today, 1), [today]);
+  const weekend = useMemo(() => upcomingWeekend(today), [today]);
+  const minDate = toLocalIso(today);
+  const maxDate = toLocalIso(new Date(today.getTime() + DAY_MS * 14));
+
+  const [datePreference, setDatePreference] = useState<DatePreference>(() => readDatePreference(minDate, maxDate));
+  const { selection, customDate } = datePreference;
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ selection, customDate }));
+  }, [customDate, selection]);
+
+  useEffect(() => {
+    document.title = text(
+      language,
+      "Кінодень — кіно українською у Варшаві",
+      "Kinoden — films in English in Warsaw",
+    );
+  }, [language]);
+
+  const requestedDates = useMemo(() => {
+    if (selection === "today") return [toLocalIso(today)];
+    if (selection === "tomorrow") return [toLocalIso(tomorrow)];
+    if (selection === "weekend") return [toLocalIso(weekend.saturday), toLocalIso(weekend.sunday)];
+    return [customDate];
+  }, [customDate, selection, today, tomorrow, weekend]);
+  const datesKey = requestedDates.join(",");
+  const requestKey = `${language}:${datesKey}:${refreshKey}`;
+  const [requestState, setRequestState] = useState<{
+    key: string;
+    schedule: ScheduleResponse | null;
+    error: string | null;
+  }>({ key: "", schedule: null, error: null });
+  const loading = requestState.key !== requestKey;
+  const schedule = loading ? null : requestState.schedule;
+  const error = loading ? null : requestState.error;
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const query = new URLSearchParams({ dates: datesKey, language });
+    fetch(`/api/schedule?${query}`, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body = await response.json() as ScheduleResponse | { error?: string };
+        if (!response.ok) {
+          throw new Error(text(language, "Не вдалося оновити розклад.", "The schedule could not be updated."));
+        }
+        return body as ScheduleResponse;
+      })
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setRequestState({ key: requestKey, schedule: data, error: null });
+        }
+      })
+      .catch((reason: unknown) => {
+        if (reason instanceof DOMException && reason.name === "AbortError") return;
+        setRequestState({
+          key: requestKey,
+          schedule: null,
+          error: reason instanceof Error ? reason.message : text(language, "Не вдалося оновити розклад.", "The schedule could not be updated."),
+        });
+      });
+
+    return () => controller.abort();
+  }, [datesKey, language, requestKey]);
+
+  function transitionTo(nextSelection: Selection, nextDate?: string) {
+    setDatePreference((current) => ({
+      selection: nextSelection,
+      customDate: nextDate ?? current.customDate,
+    }));
+  }
+
+  const selectedDate = selection === "today"
+    ? today
+    : selection === "tomorrow"
+      ? tomorrow
+      : selection === "custom"
+        ? fromLocalIso(customDate)
+        : weekend.saturday;
+
+  const visibleMovies = schedule?.movies ?? [];
+  const nextScreening = visibleMovies
+    .flatMap((movie) =>
+      movie.screenings.flatMap((screening) =>
+        screening.showtimes.map((showtime) => ({ movie, screening, showtime })),
+      ),
+    )
+    .sort((a, b) => a.showtime.startsAt.localeCompare(b.showtime.startsAt))[0];
+
+  const activeLabel = selection === "today"
+    ? text(language, "Сьогодні", "Today")
+    : selection === "tomorrow"
+      ? text(language, "Завтра", "Tomorrow")
+      : selection === "weekend"
+        ? text(language, "Цими вихідними", "This weekend")
+        : shortDate(selectedDate, language);
+
+  const dateKicker = selection === "weekend"
+    ? `${shortDate(weekend.saturday, language)} — ${shortDate(weekend.sunday, language)}`
+    : longDate(selectedDate, language);
+
+  const activeProviders = schedule?.providers.filter((provider) => provider.status !== "error") ?? [];
+  const hasPartialData = schedule?.providers.some((provider) => provider.status !== "ok") ?? false;
+
+  return (
+    <main className="site-shell">
+      <SiteHeader activePage="schedule" language={language} onLanguageChange={onLanguageChange} />
+
+      <section className="intro" id="top">
+        <p className="eyebrow">{text(language, "Кіно українською у Варшаві", "Films in English in Warsaw")}</p>
+        <h1>{text(language, "Що дивимось?", "What are we watching?")}</h1>
+        <p className="intro-copy">
+          {text(language, "Обери фільм, час — і одразу до бронювання конкретного сеансу.", "Pick a film and time, then go straight to booking that exact showtime.")}
+        </p>
+      </section>
+
+      <section className="date-control-area" aria-label={text(language, "Дата сеансів", "Showtime date")}>
+        <nav className="day-selector" aria-label={text(language, "Оберіть день", "Choose a day")}>
+          {([
+            ["today", text(language, "Сьогодні", "Today")],
+            ["tomorrow", text(language, "Завтра", "Tomorrow")],
+            ["weekend", text(language, "Вихідні", "Weekend")],
+          ] as const).map(([value, label]) => (
+            <button
+              className={`day-button ${selection === value ? "active" : ""}`}
+              type="button"
+              onClick={() => transitionTo(value)}
+              aria-pressed={selection === value}
+              key={value}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            className={`calendar-button ${selection === "custom" ? "active" : ""}`}
+            type="button"
+            aria-label={selection === "custom"
+              ? text(language, `Обрано ${longDate(selectedDate, language)}. Змінити дату`, `${longDate(selectedDate, language)} selected. Change date`)
+              : text(language, "Обрати іншу дату", "Choose another date")}
+            aria-expanded={calendarOpen}
+            aria-controls="calendar-panel"
+            onClick={() => setCalendarOpen((open) => !open)}
+          >
+            <span aria-hidden="true">🗓</span>
+            {selection === "custom" && <span>{shortDate(selectedDate, language)}</span>}
+          </button>
+        </nav>
+
+        {calendarOpen && (
+          <div className="calendar-panel" id="calendar-panel">
+            <div>
+              <strong>{text(language, "Обери дату", "Choose a date")}</strong>
+              <span>{text(language, "Кінотеатри публікують розклад поступово, до 14 днів наперед", "Cinemas publish showtimes gradually, up to 14 days ahead")}</span>
+            </div>
+            <input
+              type="date"
+              min={minDate}
+              max={maxDate}
+              value={customDate}
+              aria-label={text(language, "Дата сеансів", "Showtime date")}
+              onChange={(event) => {
+                if (!event.target.value) return;
+                transitionTo("custom", event.target.value);
+                setCalendarOpen(false);
+              }}
+            />
+          </div>
+        )}
+      </section>
+
+      {nextScreening && !loading && (
+        <section className="next-screening" aria-labelledby="next-screening-title">
+          <div className="next-icon" aria-hidden="true">▶</div>
+          <div className="next-copy">
+            <p className="section-kicker" id="next-screening-title">{text(language, "Найближчий сеанс", "Next showtime")}</p>
+            <p className="next-title">{nextScreening.movie.title}</p>
+            <p className="next-meta">
+              {selection === "weekend" && `${shortWeekday(nextScreening.showtime.date, language)} · `}
+              {nextScreening.screening.shortName} · {languageLabel(nextScreening.screening.languageType, language)}
+            </p>
+          </div>
+          <a
+            className="next-time"
+            href={nextScreening.showtime.bookingUrl}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`${nextScreening.movie.title}, ${nextScreening.showtime.time}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
+          >
+            {nextScreening.showtime.time} <span aria-hidden="true">↗</span>
+          </a>
+        </section>
+      )}
+
+      <section className="movie-section" aria-labelledby="schedule-title" aria-busy={loading}>
+        <div className="section-heading">
+          <div>
+            <p className="section-kicker">{dateKicker}</p>
+            <h2 id="schedule-title">{text(language, `${activeLabel} в кіно`, `${activeLabel} at the cinema`)}</h2>
+          </div>
+          {!loading && visibleMovies.length > 0 && (
+            <span className="movie-count">
+              {visibleMovies.length} {movieWord(visibleMovies.length, language)}
+            </span>
+          )}
+        </div>
+
+        {loading ? (
+          <LoadingCards language={language} />
+        ) : error ? (
+          <div className="empty-state error-state" role="alert">
+            <span className="empty-mark" aria-hidden="true">↻</span>
+            <h3>{text(language, "Розклад не оновився", "The schedule did not update")}</h3>
+            <p>{error}</p>
+            <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>{text(language, "Спробувати ще раз", "Try again")}</button>
+          </div>
+        ) : visibleMovies.length > 0 ? (
+          <div className="movie-grid">
+            {visibleMovies.map((movie) => (
+              <MovieCard
+                movie={movie}
+                dateMode={selection === "weekend" ? "weekday" : "none"}
+                collapsible={language === "en"}
+                language={language}
+                key={movie.id}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="empty-state" role="status">
+            <span className="empty-mark" aria-hidden="true">○</span>
+            <h3>{text(language, "Українських сеансів на цю дату немає", "There are no English-language showtimes on this date")}</h3>
+            <p>{text(language, "Перевірили актуальні розклади Cinema City та Multikino. Спробуй інший день — нові сеанси з’являються поступово.", "We checked the current Cinema City and Multikino schedules. Try another day — new showtimes are added gradually.")}</p>
+            <button type="button" onClick={() => transitionTo("tomorrow")}>{text(language, "Показати завтра", "Show tomorrow")}</button>
+          </div>
+        )}
+      </section>
+
+      <footer className="footer">
+        <p>
+          <span className={`status-dot ${hasPartialData || error ? "status-dot-warning" : ""}`} aria-hidden="true" />
+          {loading
+            ? text(language, "Оновлюємо живий розклад…", "Updating the live schedule…")
+            : error
+              ? text(language, "Живий розклад тимчасово недоступний", "The live schedule is temporarily unavailable")
+              : `${text(language, "Живий розклад", "Live schedule")} · ${activeProviders.map((provider) => provider.name).join(" + ")}${hasPartialData ? text(language, " · часткові дані", " · partial data") : ""} · ${updatedTime(schedule!.updatedAt, language)}`}
+        </p>
+        <p>{text(language, "Кожна година відкриває офіційне бронювання саме обраного сеансу.", "Every time button opens the official booking page for that exact showtime.")}</p>
+      </footer>
+    </main>
+  );
+}
+
+function RepertoirePage({
+  language,
+  onLanguageChange,
+}: {
+  language: AudienceLanguage;
+  onLanguageChange: (language: AudienceLanguage) => void;
+}) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const requestKey = `${language}:${refreshKey}`;
+  const [requestState, setRequestState] = useState<{
+    key: string;
+    schedule: ScheduleResponse | null;
+    error: string | null;
+  }>({ key: "", schedule: null, error: null });
+  const loading = requestState.key !== requestKey;
+  const schedule = loading ? null : requestState.schedule;
+  const error = loading ? null : requestState.error;
+
+  useEffect(() => {
+    document.title = text(
+      language,
+      "Репертуар українською у Варшаві — Кінодень",
+      "English-language repertoire in Warsaw — Kinoden",
+    );
+    const controller = new AbortController();
+
+    const query = new URLSearchParams({ language });
+    fetch(`/api/repertoire?${query}`, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body = await response.json() as ScheduleResponse | { error?: string };
+        if (!response.ok) {
+          throw new Error(text(language, "Не вдалося оновити весь репертуар.", "The full repertoire could not be updated."));
+        }
+        return body as ScheduleResponse;
+      })
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setRequestState({ key: requestKey, schedule: data, error: null });
+        }
+      })
+      .catch((reason: unknown) => {
+        if (reason instanceof DOMException && reason.name === "AbortError") return;
+        setRequestState({
+          key: requestKey,
+          schedule: null,
+          error: reason instanceof Error ? reason.message : text(language, "Не вдалося оновити весь репертуар.", "The full repertoire could not be updated."),
+        });
+      });
+
+    return () => controller.abort();
+  }, [language, requestKey]);
+
+  const movies = schedule?.movies ?? [];
+  const firstDate = schedule?.dates[0];
+  const lastDate = schedule?.dates.at(-1);
+  const periodLabel = firstDate && lastDate
+    ? `${shortDate(fromLocalIso(firstDate), language)} — ${shortDate(fromLocalIso(lastDate), language)}`
+    : text(language, "Найближчі 15 днів", "Next 15 days");
+  const activeProviders = schedule?.providers.filter((provider) => provider.status !== "error") ?? [];
+  const hasPartialData = schedule?.providers.some((provider) => provider.status !== "ok") ?? false;
+
+  return (
+    <main className="site-shell repertoire-page">
+      <SiteHeader activePage="repertoire" language={language} onLanguageChange={onLanguageChange} />
+
+      <section className="intro" id="top">
+        <p className="eyebrow">{text(language, "Весь український репертуар", "All English-language films")}</p>
+        <h1>{text(language, "Усе, що скоро в кіно", "Everything coming to cinemas")}</h1>
+        <p className="intro-copy">
+          {text(language, "Усі вже опубліковані фільми й сеанси українською у Варшаві — незалежно від дати та мережі кінотеатрів.", "Every published English-language film and showtime in Warsaw, across dates and cinema chains.")}
+        </p>
+      </section>
+
+      <section className="movie-section" aria-labelledby="repertoire-title" aria-busy={loading}>
+        <div className="section-heading repertoire-heading">
+          <div>
+            <p className="section-kicker">{periodLabel}</p>
+            <h2 id="repertoire-title">{text(language, "Повний репертуар", "Full repertoire")}</h2>
+          </div>
+          {!loading && movies.length > 0 && (
+            <span className="movie-count">{movies.length} {movieWord(movies.length, language)}</span>
+          )}
+        </div>
+
+        {loading ? (
+          <LoadingCards language={language} />
+        ) : error ? (
+          <div className="empty-state error-state" role="alert">
+            <span className="empty-mark" aria-hidden="true">↻</span>
+            <h3>{text(language, "Репертуар не оновився", "The repertoire did not update")}</h3>
+            <p>{error}</p>
+            <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>{text(language, "Спробувати ще раз", "Try again")}</button>
+          </div>
+        ) : movies.length > 0 ? (
+          <div className="movie-grid">
+            {movies.map((movie) => <MovieCard movie={movie} dateMode="date" language={language} collapsible key={movie.id} />)}
+          </div>
+        ) : (
+          <div className="empty-state" role="status">
+            <span className="empty-mark" aria-hidden="true">○</span>
+            <h3>{text(language, "Опублікованих українських сеансів поки немає", "No English-language showtimes have been published yet")}</h3>
+            <p>{text(language, "Кінотеатри додають нові дати поступово. Спробуй оновити репертуар трохи пізніше.", "Cinemas add new dates gradually. Try refreshing the repertoire a little later.")}</p>
+            <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>{text(language, "Оновити", "Refresh")}</button>
+          </div>
+        )}
+      </section>
+
+      <footer className="footer">
+        <p>
+          <span className={`status-dot ${hasPartialData || error ? "status-dot-warning" : ""}`} aria-hidden="true" />
+          {loading
+            ? text(language, "Збираємо весь живий репертуар…", "Collecting the full live repertoire…")
+            : error
+              ? text(language, "Живий репертуар тимчасово недоступний", "The live repertoire is temporarily unavailable")
+              : `${text(language, "Живий репертуар", "Live repertoire")} · ${activeProviders.map((provider) => provider.name).join(" + ")}${hasPartialData ? text(language, " · часткові дані", " · partial data") : ""} · ${updatedTime(schedule!.updatedAt, language)}`}
+        </p>
+        <p>{text(language, "Показуємо опубліковані сеанси на 14 днів наперед.", "Showing published showtimes up to 14 days ahead.")}</p>
+      </footer>
+    </main>
+  );
+}
+
+export function CineDayApp() {
+  const [language, setLanguage] = useState<AudienceLanguage>(readLanguage);
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+
+  useEffect(() => {
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+    document.documentElement.lang = language;
+  }, [language]);
+
+  return path === "/repertuar"
+    ? <RepertoirePage language={language} onLanguageChange={setLanguage} />
+    : <SchedulePage language={language} onLanguageChange={setLanguage} />;
+}

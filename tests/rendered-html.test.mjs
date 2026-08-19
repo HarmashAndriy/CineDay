@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { access, readFile } from "node:fs/promises";
+import test from "node:test";
+
+test("builds a Netlify-ready Kinoden homepage", async () => {
+  const html = await readFile(new URL("../dist/index.html", import.meta.url), "utf8");
+
+  assert.match(html, /<html[^>]*lang="uk"/i);
+  assert.match(html, /<title>Кінодень/);
+  assert.match(html, /property="og:image" content="http:\/\/localhost:4173\/og.png"/);
+  assert.match(html, /name="twitter:image" content="http:\/\/localhost:4173\/og.png"/);
+  assert.doesNotMatch(html, /%SITE_URL%|codex-preview|Your site is taking shape/);
+
+  await access(new URL("../dist/og.png", import.meta.url));
+  await access(new URL("../dist/.openai/hosting.json", import.meta.url));
+});
