@@ -1038,6 +1038,7 @@ function buildMovies(rows: RawShowing[], audienceLanguage: AudienceLanguage) {
     let screening = movieScreenings.get(screeningKey);
     if (!screening) {
       screening = {
+        provider: row.provider,
         cinema: row.cinema.name,
         shortName: row.cinema.shortName,
         address: row.cinema.address,

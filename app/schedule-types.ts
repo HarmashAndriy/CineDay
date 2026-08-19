@@ -13,6 +13,7 @@ export type Showtime = {
 };
 
 export type CinemaScreening = {
+  provider: ProviderStatus["name"];
   cinema: string;
   shortName: string;
   address: string;

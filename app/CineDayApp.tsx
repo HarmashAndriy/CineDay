@@ -260,6 +260,7 @@ function MovieCard({
   const hasPoster = Boolean(movie.posterUrl && !posterFailed);
   const showtimeCount = movie.screenings.reduce((total, screening) => total + screening.showtimes.length, 0);
   const cinemaCount = new Set(movie.screenings.map((screening) => screening.cinema)).size;
+  const providers = [...new Set(movie.screenings.map((screening) => screening.provider))];
   const cinemaRows = (
     <div className="cinema-list">
       {movie.screenings.map((screening) => (
@@ -325,6 +326,16 @@ function MovieCard({
           <div>
             <h3>{movie.title}</h3>
             <p>{movie.genre} · {movie.runtime}</p>
+          </div>
+          <div
+            className="provider-badges"
+            aria-label={text(language, "Мережі кінотеатрів", "Cinema chains")}
+          >
+            {providers.map((provider) => (
+              <span className="provider-badge" data-provider={provider} key={provider}>
+                {provider}
+              </span>
+            ))}
           </div>
         </div>
 
