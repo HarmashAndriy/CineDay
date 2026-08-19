@@ -231,13 +231,21 @@ type HeliosScreening = {
   timeFrom: string;
   sourceId: string;
   cinemaSourceId: string;
+  moviePrint?: HeliosMoviePrint;
   screeningMovies?: HeliosScreeningMovie[];
 };
 
 type HeliosResponse = {
   data?: {
+    movies?: Record<string, HeliosMovie>;
     screenings?: Record<string, Record<string, { screenings?: HeliosScreening[] }>>;
   };
+};
+
+type HeliosCandidate = {
+  screening: HeliosScreening;
+  item: HeliosScreeningMovie;
+  canBuildBookingUrl: boolean;
 };
 
 type HeliosMovieDetails = {
@@ -588,6 +596,15 @@ function safeHeliosBookingUrl(value: string) {
   }
 }
 
+function heliosRegularBookingUrl(screening: HeliosScreening, movie: HeliosMovie) {
+  const url = new URL(`/screen/${screening.sourceId}`, "https://bilety.helios.pl");
+  url.searchParams.set("cinemaId", screening.cinemaSourceId);
+  url.searchParams.set("backUrl", HELIOS_REPERTOIRE_URL);
+  url.searchParams.set("item_id", movie.sourceId);
+  url.searchParams.set("item_source_id", String(movie.id));
+  return safeHeliosBookingUrl(url.toString());
+}
+
 function heliosBookingLinks(html: string) {
   const links = new Map<string, string>();
   for (const match of html.matchAll(/href="(https:\/\/bilety\.helios\.pl\/screen\/[^"#]+)"/gi)) {
@@ -913,11 +930,24 @@ async function fetchHelios(
   }
 
   const screeningsByDate = response.data?.screenings ?? {};
-  const candidates = dates.flatMap((date) =>
-    Object.values(screeningsByDate[date] ?? {}).flatMap((group) =>
-      (group.screenings ?? []).flatMap((screening) =>
-        (screening.screeningMovies ?? []).map((item) => ({ screening, item })),
-      ),
+  const moviesByGroup = response.data?.movies ?? {};
+  const candidates: HeliosCandidate[] = dates.flatMap((date) =>
+    Object.entries(screeningsByDate[date] ?? {}).flatMap(([groupId, group]) =>
+      (group.screenings ?? []).flatMap((screening): HeliosCandidate[] => {
+        const movie = moviesByGroup[groupId];
+        if (movie) {
+          return [{
+            screening,
+            item: { movie, moviePrint: screening.moviePrint },
+            canBuildBookingUrl: true,
+          }];
+        }
+        return (screening.screeningMovies ?? []).map((item) => ({
+          screening,
+          item,
+          canBuildBookingUrl: false,
+        }));
+      }),
     ),
   );
 
@@ -935,10 +965,11 @@ async function fetchHelios(
   );
   const detailsByMovie = new Map(fulfilledDetails.map((result) => result.value));
 
-  const rows = candidates.flatMap(({ screening, item }): RawShowing[] => {
+  const rows = candidates.flatMap(({ screening, item, canBuildBookingUrl }): RawShowing[] => {
     const details = detailsByMovie.get(item.movie.id);
     const languageType = classifyHeliosLanguage(item, audienceLanguage, details);
-    const bookingUrl = bookingLinks.get(screening.sourceId);
+    const bookingUrl = bookingLinks.get(screening.sourceId)
+      ?? (canBuildBookingUrl ? heliosRegularBookingUrl(screening, item.movie) : null);
     if (!languageType || !bookingUrl || !isUpcoming(screening.timeFrom)) return [];
 
     const englishTitle = details?.titleOriginal?.trim() || item.movie.titleOriginal?.trim();
