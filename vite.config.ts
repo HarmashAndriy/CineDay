@@ -4,9 +4,11 @@ import { defineConfig, type Plugin } from "vite";
 import {
   getRepertoire,
   getSchedule,
+  InvalidScheduleCityError,
   InvalidScheduleDateError,
   InvalidScheduleLanguageError,
   parseAudienceLanguage,
+  parseCity,
   parseRequestedDates,
 } from "./server/schedule-service";
 
@@ -28,16 +30,19 @@ function liveScheduleApi(): Plugin {
         try {
           const url = new URL(request.url ?? "/", "http://localhost");
           const language = parseAudienceLanguage(url.searchParams.get("language"));
-          const repertoire = await getRepertoire(language);
+          const city = parseCity(url.searchParams.get("city"));
+          const repertoire = await getRepertoire(language, city);
           response.statusCode = 200;
           response.setHeader("Content-Type", "application/json; charset=utf-8");
           response.setHeader("Cache-Control", "no-store");
           response.end(JSON.stringify(repertoire));
-        } catch {
-          response.statusCode = 502;
+        } catch (error) {
+          const isInvalidRequest = error instanceof InvalidScheduleLanguageError
+            || error instanceof InvalidScheduleCityError;
+          response.statusCode = isInvalidRequest ? 400 : 502;
           response.setHeader("Content-Type", "application/json; charset=utf-8");
           response.end(JSON.stringify({
-            error: "Не вдалося оновити весь репертуар. Спробуйте ще раз.",
+            error: isInvalidRequest ? error.message : "Не вдалося оновити весь репертуар. Спробуйте ще раз.",
           }));
         }
       });
@@ -47,13 +52,16 @@ function liveScheduleApi(): Plugin {
           const url = new URL(request.url ?? "/", "http://localhost");
           const dates = parseRequestedDates(url.searchParams.get("dates"));
           const language = parseAudienceLanguage(url.searchParams.get("language"));
-          const schedule = await getSchedule(dates, language);
+          const city = parseCity(url.searchParams.get("city"));
+          const schedule = await getSchedule(dates, language, city);
           response.statusCode = 200;
           response.setHeader("Content-Type", "application/json; charset=utf-8");
           response.setHeader("Cache-Control", "no-store");
           response.end(JSON.stringify(schedule));
         } catch (error) {
-          const isInvalidRequest = error instanceof InvalidScheduleDateError || error instanceof InvalidScheduleLanguageError;
+          const isInvalidRequest = error instanceof InvalidScheduleDateError
+            || error instanceof InvalidScheduleLanguageError
+            || error instanceof InvalidScheduleCityError;
           response.statusCode = isInvalidRequest ? 400 : 502;
           response.setHeader("Content-Type", "application/json; charset=utf-8");
           response.end(JSON.stringify({

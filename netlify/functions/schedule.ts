@@ -1,8 +1,10 @@
 import {
   getSchedule,
+  InvalidScheduleCityError,
   InvalidScheduleDateError,
   InvalidScheduleLanguageError,
   parseAudienceLanguage,
+  parseCity,
   parseRequestedDates,
 } from "../../server/schedule-service";
 
@@ -14,7 +16,8 @@ export async function handler(event: NetlifyEvent) {
   try {
     const dates = parseRequestedDates(event.queryStringParameters?.dates);
     const language = parseAudienceLanguage(event.queryStringParameters?.language);
-    const schedule = await getSchedule(dates, language);
+    const city = parseCity(event.queryStringParameters?.city);
+    const schedule = await getSchedule(dates, language, city);
     return {
       statusCode: 200,
       headers: {
@@ -25,7 +28,9 @@ export async function handler(event: NetlifyEvent) {
       body: JSON.stringify(schedule),
     };
   } catch (error) {
-    const isInvalidRequest = error instanceof InvalidScheduleDateError || error instanceof InvalidScheduleLanguageError;
+    const isInvalidRequest = error instanceof InvalidScheduleDateError
+      || error instanceof InvalidScheduleLanguageError
+      || error instanceof InvalidScheduleCityError;
     return {
       statusCode: isInvalidRequest ? 400 : 502,
       headers: {

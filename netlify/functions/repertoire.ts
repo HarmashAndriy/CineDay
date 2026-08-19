@@ -1,4 +1,10 @@
-import { getRepertoire, parseAudienceLanguage } from "../../server/schedule-service";
+import {
+  getRepertoire,
+  InvalidScheduleCityError,
+  InvalidScheduleLanguageError,
+  parseAudienceLanguage,
+  parseCity,
+} from "../../server/schedule-service";
 
 type NetlifyEvent = {
   queryStringParameters?: Record<string, string | undefined> | null;
@@ -7,7 +13,8 @@ type NetlifyEvent = {
 export async function handler(event: NetlifyEvent) {
   try {
     const language = parseAudienceLanguage(event.queryStringParameters?.language);
-    const repertoire = await getRepertoire(language);
+    const city = parseCity(event.queryStringParameters?.city);
+    const repertoire = await getRepertoire(language, city);
     return {
       statusCode: 200,
       headers: {
@@ -17,15 +24,17 @@ export async function handler(event: NetlifyEvent) {
       },
       body: JSON.stringify(repertoire),
     };
-  } catch {
+  } catch (error) {
+    const isInvalidRequest = error instanceof InvalidScheduleLanguageError
+      || error instanceof InvalidScheduleCityError;
     return {
-      statusCode: 502,
+      statusCode: isInvalidRequest ? 400 : 502,
       headers: {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
       },
       body: JSON.stringify({
-        error: "Не вдалося оновити весь репертуар. Спробуйте ще раз.",
+        error: isInvalidRequest ? error.message : "Не вдалося оновити весь репертуар. Спробуйте ще раз.",
       }),
     };
   }

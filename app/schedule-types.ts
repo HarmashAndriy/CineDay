@@ -1,5 +1,7 @@
 export type AudienceLanguage = "uk" | "en";
 
+export type CityId = "warsaw" | "krakow";
+
 export type LanguageType = "dubbed" | "subtitles" | "original";
 
 export type Showtime = {
@@ -37,6 +39,7 @@ export type ProviderStatus = {
 
 export type ScheduleResponse = {
   audienceLanguage: AudienceLanguage;
+  city: CityId;
   dates: string[];
   movies: Movie[];
   updatedAt: string;

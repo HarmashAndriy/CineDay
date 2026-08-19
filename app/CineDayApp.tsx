@@ -2,7 +2,7 @@
 
 import Skeleton from "react-loading-skeleton";
 import { useEffect, useMemo, useState } from "react";
-import type { AudienceLanguage, LanguageType, Movie, ScheduleResponse } from "./schedule-types";
+import type { AudienceLanguage, CityId, LanguageType, Movie, ScheduleResponse } from "./schedule-types";
 
 type Selection = "today" | "tomorrow" | "weekend" | "custom";
 type DatePreference = { selection: Selection; customDate: string };
@@ -12,6 +12,7 @@ type ShowtimeDateMode = "none" | "weekday" | "date";
 const DAY_MS = 86_400_000;
 const STORAGE_KEY = "kinoden:selected-date:v1";
 const LANGUAGE_STORAGE_KEY = "kinoden:language:v1";
+const CITY_STORAGE_KEY = "kinoden:city:v1";
 
 function text(language: AudienceLanguage, ukrainian: string, english: string) {
   return language === "uk" ? ukrainian : english;
@@ -19,6 +20,16 @@ function text(language: AudienceLanguage, ukrainian: string, english: string) {
 
 function locale(language: AudienceLanguage) {
   return language === "uk" ? "uk-UA" : "en-GB";
+}
+
+function cityName(city: CityId, language: AudienceLanguage) {
+  if (city === "krakow") return language === "uk" ? "Краків" : "Kraków";
+  return language === "uk" ? "Варшава" : "Warsaw";
+}
+
+function cityLocative(city: CityId, language: AudienceLanguage) {
+  if (language === "en") return cityName(city, language);
+  return city === "krakow" ? "Кракові" : "Варшаві";
 }
 
 function addDays(date: Date, days: number) {
@@ -121,6 +132,10 @@ function readLanguage(): AudienceLanguage {
   return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "en" ? "en" : "uk";
 }
 
+function readCity(): CityId {
+  return window.localStorage.getItem(CITY_STORAGE_KEY) === "krakow" ? "krakow" : "warsaw";
+}
+
 function upcomingWeekend(today: Date) {
   const weekday = today.getDay();
   const daysUntilSaturday = weekday === 6 ? 0 : weekday === 0 ? 6 : 6 - weekday;
@@ -152,11 +167,15 @@ function readDatePreference(minDate: string, maxDate: string): DatePreference {
 function SiteHeader({
   activePage,
   language,
+  city,
   onLanguageChange,
+  onCityChange,
 }: {
   activePage: ActivePage;
   language: AudienceLanguage;
+  city: CityId;
   onLanguageChange: (language: AudienceLanguage) => void;
+  onCityChange: (city: CityId) => void;
 }) {
   return (
     <header className="topbar">
@@ -185,10 +204,21 @@ function SiteHeader({
           </button>
         ))}
       </div>
-      <div className="location-chip" aria-label={text(language, "Місто: Варшава", "City: Warsaw")}>
+      <label className="location-chip">
         <span className="location-dot" aria-hidden="true" />
-        {text(language, "Варшава", "Warsaw")}
-      </div>
+        <span className="sr-only">{text(language, "Місто", "City")}</span>
+        <select
+          value={city}
+          onChange={(event) => onCityChange(event.target.value as CityId)}
+          aria-label={`${text(language, "Місто", "City")}: ${cityName(city, language)}`}
+        >
+          <option value="warsaw">{cityName("warsaw", language)}</option>
+          <option value="krakow">{cityName("krakow", language)}</option>
+        </select>
+        <svg className="location-chevron" aria-hidden="true" viewBox="0 0 12 12">
+          <path d="m2.5 4.5 3.5 3 3.5-3" />
+        </svg>
+      </label>
     </header>
   );
 }
@@ -327,10 +357,14 @@ function MovieCard({
 
 function SchedulePage({
   language,
+  city,
   onLanguageChange,
+  onCityChange,
 }: {
   language: AudienceLanguage;
+  city: CityId;
   onLanguageChange: (language: AudienceLanguage) => void;
+  onCityChange: (city: CityId) => void;
 }) {
   const today = useMemo(() => {
     const current = new Date();
@@ -353,10 +387,10 @@ function SchedulePage({
   useEffect(() => {
     document.title = text(
       language,
-      "Кінодень — кіно українською у Варшаві",
-      "CineDay — films in English in Warsaw",
+      `Кінодень — кіно українською у ${cityLocative(city, language)}`,
+      `CineDay — films in English in ${cityLocative(city, language)}`,
     );
-  }, [language]);
+  }, [city, language]);
 
   const requestedDates = useMemo(() => {
     if (selection === "today") return [toLocalIso(today)];
@@ -365,7 +399,7 @@ function SchedulePage({
     return [customDate];
   }, [customDate, selection, today, tomorrow, weekend]);
   const datesKey = requestedDates.join(",");
-  const requestKey = `${language}:${datesKey}:${refreshKey}`;
+  const requestKey = `${city}:${language}:${datesKey}:${refreshKey}`;
   const [requestState, setRequestState] = useState<{
     key: string;
     schedule: ScheduleResponse | null;
@@ -378,7 +412,7 @@ function SchedulePage({
   useEffect(() => {
     const controller = new AbortController();
 
-    const query = new URLSearchParams({ dates: datesKey, language });
+    const query = new URLSearchParams({ dates: datesKey, language, city });
     fetch(`/api/schedule?${query}`, {
       headers: { Accept: "application/json" },
       signal: controller.signal,
@@ -405,7 +439,7 @@ function SchedulePage({
       });
 
     return () => controller.abort();
-  }, [datesKey, language, requestKey]);
+  }, [city, datesKey, language, requestKey]);
 
   function transitionTo(nextSelection: Selection, nextDate?: string) {
     setDatePreference((current) => ({
@@ -448,10 +482,22 @@ function SchedulePage({
 
   return (
     <main className="site-shell">
-      <SiteHeader activePage="schedule" language={language} onLanguageChange={onLanguageChange} />
+      <SiteHeader
+        activePage="schedule"
+        language={language}
+        city={city}
+        onLanguageChange={onLanguageChange}
+        onCityChange={onCityChange}
+      />
 
       <section className="intro" id="top">
-        <p className="eyebrow">{text(language, "Кіно українською у Варшаві", "Films in English in Warsaw")}</p>
+        <p className="eyebrow">
+          {text(
+            language,
+            `Кіно українською у ${cityLocative(city, language)}`,
+            `Films in English in ${cityLocative(city, language)}`,
+          )}
+        </p>
         <h1>{text(language, "Що дивимось?", "What are we watching?")}</h1>
         <p className="intro-copy">
           {text(language, "Обери фільм, час — і одразу до бронювання конкретного сеансу.", "Pick a film and time, then go straight to booking that exact showtime.")}
@@ -573,7 +619,7 @@ function SchedulePage({
           <div className="empty-state" role="status">
             <span className="empty-mark" aria-hidden="true">○</span>
             <h3>{text(language, "Українських сеансів на цю дату немає", "There are no English-language showtimes on this date")}</h3>
-            <p>{text(language, "Перевірили актуальні розклади Cinema City та Multikino. Спробуй інший день — нові сеанси з’являються поступово.", "We checked the current Cinema City and Multikino schedules. Try another day — new showtimes are added gradually.")}</p>
+            <p>{text(language, "Перевірили актуальні розклади кінотеатрів. Спробуй інший день — нові сеанси з’являються поступово.", "We checked the current cinema schedules. Try another day — new showtimes are added gradually.")}</p>
             <button type="button" onClick={() => transitionTo("tomorrow")}>{text(language, "Показати завтра", "Show tomorrow")}</button>
           </div>
         )}
@@ -596,13 +642,17 @@ function SchedulePage({
 
 function RepertoirePage({
   language,
+  city,
   onLanguageChange,
+  onCityChange,
 }: {
   language: AudienceLanguage;
+  city: CityId;
   onLanguageChange: (language: AudienceLanguage) => void;
+  onCityChange: (city: CityId) => void;
 }) {
   const [refreshKey, setRefreshKey] = useState(0);
-  const requestKey = `${language}:${refreshKey}`;
+  const requestKey = `${city}:${language}:${refreshKey}`;
   const [requestState, setRequestState] = useState<{
     key: string;
     schedule: ScheduleResponse | null;
@@ -615,12 +665,12 @@ function RepertoirePage({
   useEffect(() => {
     document.title = text(
       language,
-      "Репертуар українською у Варшаві — Кінодень",
-      "English-language repertoire in Warsaw — CineDay",
+      `Репертуар українською у ${cityLocative(city, language)} — Кінодень`,
+      `English-language repertoire in ${cityLocative(city, language)} — CineDay`,
     );
     const controller = new AbortController();
 
-    const query = new URLSearchParams({ language });
+    const query = new URLSearchParams({ language, city });
     fetch(`/api/repertoire?${query}`, {
       headers: { Accept: "application/json" },
       signal: controller.signal,
@@ -647,7 +697,7 @@ function RepertoirePage({
       });
 
     return () => controller.abort();
-  }, [language, requestKey]);
+  }, [city, language, requestKey]);
 
   const movies = schedule?.movies ?? [];
   const firstDate = schedule?.dates[0];
@@ -660,13 +710,23 @@ function RepertoirePage({
 
   return (
     <main className="site-shell repertoire-page">
-      <SiteHeader activePage="repertoire" language={language} onLanguageChange={onLanguageChange} />
+      <SiteHeader
+        activePage="repertoire"
+        language={language}
+        city={city}
+        onLanguageChange={onLanguageChange}
+        onCityChange={onCityChange}
+      />
 
       <section className="intro" id="top">
         <p className="eyebrow">{text(language, "Весь український репертуар", "All English-language films")}</p>
         <h1>{text(language, "Усе, що скоро в кіно", "Everything coming to cinemas")}</h1>
         <p className="intro-copy">
-          {text(language, "Усі вже опубліковані фільми й сеанси українською у Варшаві — незалежно від дати та мережі кінотеатрів.", "Every published English-language film and showtime in Warsaw, across dates and cinema chains.")}
+          {text(
+            language,
+            `Усі вже опубліковані фільми й сеанси українською у ${cityLocative(city, language)} — незалежно від дати та мережі кінотеатрів.`,
+            `Every published English-language film and showtime in ${cityLocative(city, language)}, across dates and cinema chains.`,
+          )}
         </p>
       </section>
 
@@ -721,6 +781,7 @@ function RepertoirePage({
 
 export function CineDayApp() {
   const [language, setLanguage] = useState<AudienceLanguage>(readLanguage);
+  const [city, setCity] = useState<CityId>(readCity);
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
 
   useEffect(() => {
@@ -728,7 +789,11 @@ export function CineDayApp() {
     document.documentElement.lang = language;
   }, [language]);
 
+  useEffect(() => {
+    window.localStorage.setItem(CITY_STORAGE_KEY, city);
+  }, [city]);
+
   return path === "/repertuar"
-    ? <RepertoirePage language={language} onLanguageChange={setLanguage} />
-    : <SchedulePage language={language} onLanguageChange={setLanguage} />;
+    ? <RepertoirePage language={language} city={city} onLanguageChange={setLanguage} onCityChange={setCity} />
+    : <SchedulePage language={language} city={city} onLanguageChange={setLanguage} onCityChange={setCity} />;
 }

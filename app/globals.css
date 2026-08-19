@@ -166,21 +166,63 @@ a {
 }
 
 .location-chip {
+  position: relative;
   display: inline-flex;
   min-height: 38px;
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
+  padding: 0 10px 0 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.025);
   color: #d8d9dc;
   font-size: 12px;
   font-weight: 750;
+  cursor: pointer;
+}
+
+.location-chip select {
+  min-height: 36px;
+  padding: 0 19px 0 0;
+  border: 0;
+  outline: 0;
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.location-chip select:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.location-chip option {
+  background: #15171b;
+  color: var(--ink);
+}
+
+.location-chevron {
+  position: absolute;
+  right: 10px;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+.location-chevron path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .location-dot,
 .status-dot {
+  flex: 0 0 auto;
   width: 7px;
   height: 7px;
   border-radius: 50%;

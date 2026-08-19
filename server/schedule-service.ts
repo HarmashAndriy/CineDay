@@ -1,6 +1,7 @@
 import type {
   AudienceLanguage,
   CinemaScreening,
+  CityId,
   LanguageType,
   Movie,
   ProviderStatus,
@@ -57,23 +58,33 @@ type Cinema = {
   address: string;
 };
 
-const CINEMA_CITY_CINEMAS: Cinema[] = [
-  { id: "1074", name: "Cinema City Arkadia", shortName: "Arkadia", address: "al. Jana Pawła II 82" },
-  { id: "1061", name: "Cinema City Bemowo", shortName: "Bemowo", address: "ul. Powstańców Śląskich 126a" },
-  { id: "1096", name: "Cinema City Galeria Północna", shortName: "Galeria Północna", address: "ul. Światowida 17" },
-  { id: "1069", name: "Cinema City Janki", shortName: "Janki", address: "ul. Mszczonowska 3" },
-  { id: "1070", name: "Cinema City Mokotów", shortName: "Mokotów", address: "ul. Wołoska 12" },
-  { id: "1068", name: "Cinema City Promenada", shortName: "Promenada", address: "ul. Ostrobramska 75c" },
-  { id: "1060", name: "Cinema City Sadyba", shortName: "Sadyba", address: "ul. Powsińska 31" },
-];
+const CINEMA_CITY_CINEMAS: Record<CityId, Cinema[]> = {
+  warsaw: [
+    { id: "1074", name: "Cinema City Arkadia", shortName: "Arkadia", address: "al. Jana Pawła II 82" },
+    { id: "1061", name: "Cinema City Bemowo", shortName: "Bemowo", address: "ul. Powstańców Śląskich 126a" },
+    { id: "1096", name: "Cinema City Galeria Północna", shortName: "Galeria Północna", address: "ul. Światowida 17" },
+    { id: "1069", name: "Cinema City Janki", shortName: "Janki", address: "ul. Mszczonowska 3" },
+    { id: "1070", name: "Cinema City Mokotów", shortName: "Mokotów", address: "ul. Wołoska 12" },
+    { id: "1068", name: "Cinema City Promenada", shortName: "Promenada", address: "ul. Ostrobramska 75c" },
+    { id: "1060", name: "Cinema City Sadyba", shortName: "Sadyba", address: "ul. Powsińska 31" },
+  ],
+  krakow: [
+    { id: "1090", name: "Cinema City Bonarka", shortName: "Bonarka", address: "ul. Kamieńskiego 11" },
+    { id: "1076", name: "Cinema City Galeria Kazimierz", shortName: "Galeria Kazimierz", address: "ul. Podgórska 34" },
+    { id: "1064", name: "Cinema City Zakopianka", shortName: "Zakopianka", address: "ul. Zakopiańska 62" },
+  ],
+};
 
-const MULTIKINO_CINEMAS: Cinema[] = [
-  { id: "0052", name: "Multikino G City Reduta", shortName: "Reduta", address: "al. Jerozolimskie 148" },
-  { id: "0024", name: "Multikino G City Targówek", shortName: "Targówek", address: "ul. Głębocka 15" },
-  { id: "0040", name: "Multikino Młociny", shortName: "Młociny", address: "ul. Zgrupowania AK „Kampinos” 15" },
-  { id: "0025", name: "Multikino Wola Park", shortName: "Wola Park", address: "ul. Górczewska 124" },
-  { id: "0013", name: "Multikino Złote Tarasy", shortName: "Złote Tarasy", address: "ul. Złota 59" },
-];
+const MULTIKINO_CINEMAS: Record<CityId, Cinema[]> = {
+  warsaw: [
+    { id: "0052", name: "Multikino G City Reduta", shortName: "Reduta", address: "al. Jerozolimskie 148" },
+    { id: "0024", name: "Multikino G City Targówek", shortName: "Targówek", address: "ul. Głębocka 15" },
+    { id: "0040", name: "Multikino Młociny", shortName: "Młociny", address: "ul. Zgrupowania AK „Kampinos” 15" },
+    { id: "0025", name: "Multikino Wola Park", shortName: "Wola Park", address: "ul. Górczewska 124" },
+    { id: "0013", name: "Multikino Złote Tarasy", shortName: "Złote Tarasy", address: "ul. Złota 59" },
+  ],
+  krakow: [],
+};
 
 const GENRES: Record<string, Record<AudienceLanguage, string>> = {
   action: { uk: "Екшн", en: "Action" },
@@ -199,11 +210,18 @@ const titleCache = new Map<string, { expiresAt: number; value: string | null }>(
 
 export class InvalidScheduleDateError extends Error {}
 export class InvalidScheduleLanguageError extends Error {}
+export class InvalidScheduleCityError extends Error {}
 
 export function parseAudienceLanguage(value: string | null | undefined): AudienceLanguage {
   if (!value || value === "uk") return "uk";
   if (value === "en") return "en";
   throw new InvalidScheduleLanguageError("Unsupported schedule language");
+}
+
+export function parseCity(value: string | null | undefined): CityId {
+  if (!value || value === "warsaw") return "warsaw";
+  if (value === "krakow") return "krakow";
+  throw new InvalidScheduleCityError("Unsupported city");
 }
 
 function datePartsInWarsaw(now = new Date()) {
@@ -548,8 +566,9 @@ function providerStatus(name: ProviderStatus["name"], fulfilled: number, total: 
 async function fetchCinemaCity(
   dates: string[],
   audienceLanguage: AudienceLanguage,
+  city: CityId,
 ): Promise<ProviderBatch> {
-  const jobs = dates.flatMap((date) => CINEMA_CITY_CINEMAS.map((cinema) => async () => {
+  const jobs = dates.flatMap((date) => CINEMA_CITY_CINEMAS[city].map((cinema) => async () => {
     const url = `${CINEMA_CITY_API}/film-events/in-cinema/${cinema.id}/at-date/${date}?lang=en_GB`;
     const data = await fetchJson<CinemaCityResponse>(url, {
       headers: { Accept: "application/json;charset=utf-8" },
@@ -629,6 +648,7 @@ async function createAnonymousMultikinoSession() {
 async function fetchMultikino(
   dates: string[],
   audienceLanguage: AudienceLanguage,
+  city: CityId,
 ): Promise<ProviderBatch> {
   let cookie: string;
   try {
@@ -637,7 +657,7 @@ async function fetchMultikino(
     return { rows: [], status: { name: "Multikino", status: "error" } };
   }
 
-  const jobs = dates.flatMap((date) => MULTIKINO_CINEMAS.map((cinema) => async () => {
+  const jobs = dates.flatMap((date) => MULTIKINO_CINEMAS[city].map((cinema) => async () => {
     const query = new URLSearchParams({
       showingDate: date,
       minEmbargoLevel: "2",
@@ -799,26 +819,29 @@ function buildMovies(rows: RawShowing[], audienceLanguage: AudienceLanguage) {
 export async function getSchedule(
   dates: string[],
   audienceLanguage: AudienceLanguage = "uk",
+  city: CityId = "warsaw",
 ): Promise<ScheduleResponse> {
-  const key = `${audienceLanguage}:${dates.join(",")}`;
+  const key = `${city}:${audienceLanguage}:${dates.join(",")}`;
   const cached = scheduleCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
   const [cinemaCity, multikino] = await Promise.all([
-    fetchCinemaCity(dates, audienceLanguage),
-    fetchMultikino(dates, audienceLanguage),
+    fetchCinemaCity(dates, audienceLanguage, city),
+    city === "warsaw" ? fetchMultikino(dates, audienceLanguage, city) : Promise.resolve(null),
   ]);
+  const batches = multikino ? [cinemaCity, multikino] : [cinemaCity];
 
-  if (cinemaCity.status.status === "error" && multikino.status.status === "error") {
+  if (batches.every((batch) => batch.status.status === "error")) {
     throw new Error("Live cinema schedules are temporarily unavailable");
   }
 
   const value: ScheduleResponse = {
     audienceLanguage,
+    city,
     dates,
-    movies: buildMovies([...cinemaCity.rows, ...multikino.rows], audienceLanguage),
+    movies: buildMovies(batches.flatMap((batch) => batch.rows), audienceLanguage),
     updatedAt: new Date().toISOString(),
-    providers: [cinemaCity.status, multikino.status],
+    providers: batches.map((batch) => batch.status),
     live: true,
   };
   scheduleCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
@@ -830,6 +853,6 @@ export function repertoireDates() {
   return Array.from({ length: REPERTOIRE_DAYS_AHEAD + 1 }, (_, index) => addIsoDays(today, index));
 }
 
-export function getRepertoire(audienceLanguage: AudienceLanguage = "uk") {
-  return getSchedule(repertoireDates(), audienceLanguage);
+export function getRepertoire(audienceLanguage: AudienceLanguage = "uk", city: CityId = "warsaw") {
+  return getSchedule(repertoireDates(), audienceLanguage, city);
 }
