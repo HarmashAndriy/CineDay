@@ -10,6 +10,17 @@
   directory = "netlify/functions"
   node_bundler = "esbuild"
 
+[edge_functions]
+  directory = "netlify/edge-functions"
+
+[[edge_functions]]
+  path = "/api/repertoire"
+  function = "repertoire"
+
+[[edge_functions]]
+  path = "/api/schedule"
+  function = "schedule"
+
 [[redirects]]
   from = "/api/repertoire"
   to = "/.netlify/functions/repertoire"
