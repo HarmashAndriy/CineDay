@@ -10,6 +10,7 @@ export type Showtime = {
   startsAt: string;
   bookingUrl: string;
   sessionId: string;
+  priceFrom?: number;
 };
 
 export type CinemaScreening = {

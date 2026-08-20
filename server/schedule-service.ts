@@ -23,6 +23,34 @@ const TITLE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const UPSTREAM_CONCURRENCY = 16;
 const REPERTOIRE_DAYS_AHEAD = 14;
 
+type TicketPrice = {
+  regular: number;
+  wednesday: number;
+};
+
+// Published entry prices checked on 2026-08-20. Seat, format and film-category
+// surcharges are intentionally left to each cinema's booking flow.
+const CINEMA_CITY_TICKET_PRICES: Record<string, TicketPrice> = {
+  Arkadia: { regular: 35.9, wednesday: 20.9 },
+  Bemowo: { regular: 34.9, wednesday: 20.9 },
+  "Galeria Północna": { regular: 34.9, wednesday: 20.9 },
+  Janki: { regular: 35.9, wednesday: 20.9 },
+  Mokotów: { regular: 35.9, wednesday: 20.9 },
+  Promenada: { regular: 35.9, wednesday: 20.9 },
+  Sadyba: { regular: 35.9, wednesday: 20.9 },
+  Bonarka: { regular: 35.9, wednesday: 20.9 },
+  "Galeria Kazimierz": { regular: 32.9, wednesday: 19.9 },
+  Zakopianka: { regular: 32.9, wednesday: 19.9 },
+};
+
+const MULTIKINO_TICKET_PRICES: Record<string, number> = {
+  Reduta: 14.9,
+  Targówek: 21.9,
+  Młociny: 21.9,
+  "Wola Park": 21.9,
+  "Złote Tarasy": 21.9,
+};
+
 const UKRAINIAN_TITLE_OVERRIDES: Record<string, string> = {
   "finding dory": "У пошуках Дорі",
   "finding nemo": "У пошуках Немо",
@@ -1039,6 +1067,50 @@ function movieId(title: string) {
   return `movie-${(hash >>> 0).toString(36)}`;
 }
 
+function warsawIsoDate(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Warsaw",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function weekdayForIsoDate(date: string) {
+  return new Date(`${date}T12:00:00Z`).getUTCDay();
+}
+
+function daysUntil(date: string) {
+  const today = Date.parse(`${warsawIsoDate()}T00:00:00Z`);
+  const showtime = Date.parse(`${date}T00:00:00Z`);
+  return Math.max(0, Math.round((showtime - today) / 86_400_000));
+}
+
+function ticketPriceFrom(provider: RawShowing["provider"], cinema: string, date: string) {
+  const weekday = weekdayForIsoDate(date);
+
+  if (provider === "Cinema City") {
+    const price = CINEMA_CITY_TICKET_PRICES[cinema];
+    if (!price) return undefined;
+    return weekday === 3 ? price.wednesday : price.regular;
+  }
+
+  if (provider === "Multikino") {
+    return MULTIKINO_TICKET_PRICES[cinema];
+  }
+
+  if (weekday === 2) return 20.9;
+
+  const advanceDays = daysUntil(date);
+  if (advanceDays >= 4) return 24.9;
+  if (advanceDays === 3) return 27.9;
+  if (advanceDays === 2) return 30.9;
+  if (advanceDays === 1) return 32.9;
+  return 34.9;
+}
+
 function buildMovies(rows: RawShowing[], audienceLanguage: AudienceLanguage) {
   const movies = new Map<string, Movie>();
   const screeningMaps = new Map<string, Map<string, CinemaScreening>>();
@@ -1081,7 +1153,10 @@ function buildMovies(rows: RawShowing[], audienceLanguage: AudienceLanguage) {
     }
 
     if (!screening.showtimes.some((showtime) => showtime.sessionId === row.showtime.sessionId)) {
-      screening.showtimes.push(row.showtime);
+      screening.showtimes.push({
+        ...row.showtime,
+        priceFrom: ticketPriceFrom(row.provider, row.cinema.shortName, row.showtime.date),
+      });
     }
   }
 

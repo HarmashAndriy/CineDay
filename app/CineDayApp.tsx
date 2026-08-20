@@ -89,6 +89,29 @@ function updatedTime(value: string, language: AudienceLanguage) {
   }).format(new Date(value));
 }
 
+function priceFromLabel(value: number, language: AudienceLanguage) {
+  const price = new Intl.NumberFormat("pl-PL", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
+  return text(language, `від ${price} zł`, `from ${price} zł`);
+}
+
+function PricingNote({ language }: { language: AudienceLanguage }) {
+  return (
+    <aside className="pricing-note">
+      <span aria-hidden="true">i</span>
+      <p>
+        {text(
+          language,
+          "Ціни «від» розраховані за відкритими тарифами кінотеатрів, перевіреними 20.08.2026. Остаточна сума залежить від місця, формату, доплат і акцій та відображається під час бронювання.",
+          "Prices “from” are based on the cinemas’ published tariffs, checked on 20 Aug 2026. The final total depends on the seat, format, surcharges and promotions, and is shown during booking.",
+        )}
+      </p>
+    </aside>
+  );
+}
+
 function movieWord(count: number, language: AudienceLanguage) {
   if (language === "en") return count === 1 ? "film" : "films";
   const lastTwo = count % 100;
@@ -281,14 +304,19 @@ function MovieCard({
                 key={showtime.sessionId}
                 target="_blank"
                 rel="noreferrer"
-                aria-label={`${movie.title}, ${screening.cinema}, ${dateMode === "weekday" ? `${shortWeekday(showtime.date, language)}, ` : dateMode === "date" ? `${shortDate(fromLocalIso(showtime.date), language)}, ` : ""}${showtime.time}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
+                aria-label={`${movie.title}, ${screening.cinema}, ${dateMode === "weekday" ? `${shortWeekday(showtime.date, language)}, ` : dateMode === "date" ? `${shortDate(fromLocalIso(showtime.date), language)}, ` : ""}${showtime.time}${showtime.priceFrom !== undefined ? `, ${priceFromLabel(showtime.priceFrom, language)}` : ""}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
               >
-                {dateMode !== "none" && (
-                  <span className={`showtime-day ${dateMode === "date" ? "showtime-date" : ""}`}>
-                    {dateMode === "weekday" ? shortWeekday(showtime.date, language) : shortDate(fromLocalIso(showtime.date), language)}
-                  </span>
+                <span className="showtime-main">
+                  {dateMode !== "none" && (
+                    <span className={`showtime-day ${dateMode === "date" ? "showtime-date" : ""}`}>
+                      {dateMode === "weekday" ? shortWeekday(showtime.date, language) : shortDate(fromLocalIso(showtime.date), language)}
+                    </span>
+                  )}
+                  <span>{showtime.time}</span>
+                </span>
+                {showtime.priceFrom !== undefined && (
+                  <span className="showtime-price">{priceFromLabel(showtime.priceFrom, language)}</span>
                 )}
-                <span>{showtime.time}</span>
               </a>
             ))}
           </div>
@@ -623,9 +651,12 @@ function SchedulePage({
             href={nextScreening.showtime.bookingUrl}
             target="_blank"
             rel="noreferrer"
-            aria-label={`${nextScreening.movie.title}, ${nextScreening.showtime.time}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
+            aria-label={`${nextScreening.movie.title}, ${nextScreening.showtime.time}${nextScreening.showtime.priceFrom !== undefined ? `, ${priceFromLabel(nextScreening.showtime.priceFrom, language)}` : ""}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
           >
-            {nextScreening.showtime.time} <span aria-hidden="true">↗</span>
+            <span className="next-time-main">{nextScreening.showtime.time} <span aria-hidden="true">↗</span></span>
+            {nextScreening.showtime.priceFrom !== undefined && (
+              <span className="next-time-price">{priceFromLabel(nextScreening.showtime.priceFrom, language)}</span>
+            )}
           </a>
         </section>
       )}
@@ -673,6 +704,8 @@ function SchedulePage({
           </div>
         )}
       </section>
+
+      {!loading && !error && visibleMovies.length > 0 && <PricingNote language={language} />}
 
       <footer className="footer">
         <p>
@@ -812,6 +845,8 @@ function RepertoirePage({
           </div>
         )}
       </section>
+
+      {!loading && !error && movies.length > 0 && <PricingNote language={language} />}
 
       <footer className="footer">
         <p>

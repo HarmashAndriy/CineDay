@@ -461,17 +461,29 @@ a {
 }
 
 .next-time {
-  display: inline-flex;
-  min-height: 42px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 13px;
+  display: grid;
+  min-height: 50px;
+  place-items: center;
+  gap: 1px;
+  padding: 5px 13px;
   border-radius: 12px;
   background: var(--blue);
   color: #0c1220;
   font-size: 13px;
   font-weight: 900;
   transition: filter 150ms ease, transform 150ms ease;
+}
+
+.next-time-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.next-time-price {
+  font-size: 8px;
+  font-weight: 850;
+  opacity: 0.72;
 }
 
 .section-heading {
@@ -885,10 +897,14 @@ a {
 }
 
 .showtimes a {
-  display: grid;
-  min-width: 65px;
-  min-height: 42px;
-  place-items: center;
+  display: flex;
+  min-width: 78px;
+  min-height: 54px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 10px;
   border: 1px solid transparent;
   border-radius: 11px;
   background: var(--panel-soft);
@@ -899,14 +915,18 @@ a {
 }
 
 .showtimes a:has(.showtime-day) {
-  min-width: 76px;
-  grid-template-columns: auto auto;
-  gap: 5px;
-  padding-inline: 9px;
+  min-width: 96px;
 }
 
 .showtimes a:has(.showtime-date) {
-  min-width: 96px;
+  min-width: 108px;
+}
+
+.showtime-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
 }
 
 .showtime-day {
@@ -915,6 +935,14 @@ a {
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.showtime-price {
+  color: var(--blue);
+  font-size: 8px;
+  font-weight: 850;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .loading-card {
@@ -995,6 +1023,37 @@ a {
   color: var(--muted);
   font-size: 10px;
   line-height: 1.5;
+}
+
+.pricing-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 25px;
+  padding: 12px 14px;
+  border: 1px solid rgba(142, 178, 255, 0.16);
+  border-radius: 13px;
+  background: rgba(142, 178, 255, 0.045);
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.55;
+}
+
+.pricing-note > span {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  place-items: center;
+  border: 1px solid rgba(142, 178, 255, 0.4);
+  border-radius: 50%;
+  color: var(--blue);
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.pricing-note p {
+  margin: 0;
 }
 
 .footer p {
