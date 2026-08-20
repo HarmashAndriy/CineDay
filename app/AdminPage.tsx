@@ -7,6 +7,7 @@ import type {
 
 const ADMIN_TOKEN_KEY = "cineday:admin-session:v1";
 const REFRESH_INTERVAL_MS = 15_000;
+const MIN_SESSION_SAMPLE = 10;
 
 function readAdminToken() {
   return window.sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? "";
@@ -238,6 +239,9 @@ export function AdminPage() {
     return <LoginPanel error={error} loading={loading} onLogin={login} />;
   }
 
+  const hasReliableSessionSample = data.summary.sessions7d >= MIN_SESSION_SAMPLE;
+  const sessionsUntilReliable = Math.max(0, MIN_SESSION_SAMPLE - data.summary.sessions7d);
+
   return (
     <main className="admin-shell">
       <header className="admin-topbar">
@@ -292,10 +296,20 @@ export function AdminPage() {
           <small>{formatNumber(data.summary.pageviews7d)} переглядів</small>
         </article>
         <article className="admin-metric admin-metric-duration">
-          <span>Сьогодні</span>
-          <strong>{formatDuration(data.summary.averageTimeTodaySeconds)}</strong>
-          <p>середній час на сайті</p>
-          <small>7 днів: {formatDuration(data.summary.averageTime7dSeconds)}</small>
+          <span>Останні 7 днів</span>
+          <strong>{hasReliableSessionSample ? formatDuration(data.summary.medianTime7dSeconds) : "—"}</strong>
+          <p>типовий активний час</p>
+          <small>{hasReliableSessionSample
+            ? `медіана · середнє ${formatDuration(data.summary.averageTime7dSeconds)}`
+            : `ще ${sessionsUntilReliable} до надійної вибірки`}</small>
+        </article>
+        <article className="admin-metric admin-metric-engagement">
+          <span>Останні 7 днів</span>
+          <strong>{hasReliableSessionSample ? `${data.summary.engagedSessions7dPercent}%` : "—"}</strong>
+          <p>залучених сесій</p>
+          <small>{hasReliableSessionSample
+            ? `${formatNumber(data.summary.sessions7d)} сесій у вибірці`
+            : `${formatNumber(data.summary.sessions7d)} із ${MIN_SESSION_SAMPLE} сесій`}</small>
         </article>
       </section>
 

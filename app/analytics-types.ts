@@ -46,8 +46,14 @@ export type AdminAnalyticsResponse = {
     pageviewsToday: number;
     visitors7d: number;
     pageviews7d: number;
+    sessionsToday: number;
+    sessions7d: number;
     averageTimeTodaySeconds: number;
     averageTime7dSeconds: number;
+    medianTimeTodaySeconds: number;
+    medianTime7dSeconds: number;
+    engagedSessionsTodayPercent: number;
+    engagedSessions7dPercent: number;
   };
   trend: AnalyticsTrendDay[];
   breakdowns: {

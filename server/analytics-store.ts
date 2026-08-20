@@ -25,6 +25,7 @@ type DailyAnalytics = {
   pageviews: number;
   sessions: number;
   activeSeconds: number;
+  sessionDetails: Record<string, StoredSession>;
   visitors: string[];
   pages: Counter;
   languages: Counter;
@@ -39,6 +40,14 @@ type StoredLiveSession = AnalyticsLiveSession & {
   pageviews: number;
   sessionStartedAt: string;
   activeSeconds: number;
+};
+
+type StoredSession = {
+  id: string;
+  startedAt: string;
+  lastSeen: string;
+  activeSeconds: number;
+  pageviews: number;
 };
 
 function store(name: string) {
@@ -73,12 +82,32 @@ function visitorHash(visitorId: string) {
   return createHash("sha256").update(visitorId).digest("hex").slice(0, 24);
 }
 
+function sessionId(hashedVisitor: string, startedAt: string) {
+  return createHash("sha256").update(`${hashedVisitor}:${startedAt}`).digest("hex").slice(0, 24);
+}
+
+function median(values: number[]) {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? Math.round((sorted[middle - 1] + sorted[middle]) / 2)
+    : sorted[middle];
+}
+
+function engagedPercent(sessions: StoredSession[]) {
+  if (sessions.length === 0) return 0;
+  const engaged = sessions.filter((session) => session.activeSeconds >= 10 || session.pageviews >= 2).length;
+  return Math.round(engaged / sessions.length * 100);
+}
+
 function emptyDay(date: string): DailyAnalytics {
   return {
     date,
     pageviews: 0,
     sessions: 0,
     activeSeconds: 0,
+    sessionDetails: {},
     visitors: [],
     pages: {},
     languages: {},
@@ -100,6 +129,7 @@ async function updateDailyAnalytics(
   hashedVisitor: string,
   now: Date,
   isNewSession: boolean,
+  session: StoredSession,
 ) {
   const analytics = store(ANALYTICS_STORE);
   const { date, hour } = dateParts(now);
@@ -127,6 +157,9 @@ async function updateDailyAnalytics(
     }
     if (isNewSession) next.sessions += 1;
     next.activeSeconds += payload.activeSeconds ?? 0;
+    if (next.sessionDetails[session.id] || Object.keys(next.sessionDetails).length < MAX_DAILY_VISITORS) {
+      next.sessionDetails[session.id] = session;
+    }
     next.updatedAt = now.toISOString();
 
     const result = current?.etag
@@ -151,21 +184,28 @@ async function updateLiveSession(payload: AnalyticsTrackPayload, hashedVisitor: 
     language: payload.language,
     city: payload.city,
     device: payload.device,
-    referrer: previous?.referrer ?? payload.referrer,
+    referrer: isNewSession ? payload.referrer : previous.referrer,
     pageviews: (isNewSession ? 0 : previous.pageviews ?? 0) + (payload.event === "pageview" ? 1 : 0),
     sessionStartedAt: isNewSession ? now.toISOString() : previous.sessionStartedAt ?? previous.firstSeen,
     activeSeconds: (isNewSession ? 0 : previous.activeSeconds ?? 0) + (payload.activeSeconds ?? 0),
   };
+  const storedSession: StoredSession = {
+    id: sessionId(hashedVisitor, record.sessionStartedAt),
+    startedAt: record.sessionStartedAt,
+    lastSeen: record.lastSeen,
+    activeSeconds: record.activeSeconds,
+    pageviews: record.pageviews,
+  };
   await live.setJSON(hashedVisitor, record);
-  return isNewSession;
+  return { isNewSession, session: storedSession };
 }
 
 export async function recordAnalytics(payload: AnalyticsTrackPayload) {
   const now = new Date();
   const hashedVisitor = visitorHash(payload.visitorId);
-  const isNewSession = await updateLiveSession(payload, hashedVisitor, now);
+  const { isNewSession, session } = await updateLiveSession(payload, hashedVisitor, now);
   if (payload.event === "pageview" || isNewSession || (payload.activeSeconds ?? 0) > 0) {
-    await updateDailyAnalytics(payload, hashedVisitor, now, isNewSession);
+    await updateDailyAnalytics(payload, hashedVisitor, now, isNewSession, session);
   }
 }
 
@@ -240,6 +280,16 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
     mergeCounter(referrers, day.referrers);
   }
 
+  const sessionsById = new Map<string, StoredSession>();
+  for (const day of daily) {
+    for (const session of Object.values(day.sessionDetails ?? {})) {
+      const previous = sessionsById.get(session.id);
+      if (!previous || session.lastSeen > previous.lastSeen) sessionsById.set(session.id, session);
+    }
+  }
+  const storedSessions = [...sessionsById.values()];
+  const todaySessions = storedSessions.filter((session) => dateParts(new Date(session.startedAt)).date === today);
+
   const liveStore = store(LIVE_STORE);
   const liveEntries = await liveStore.list();
   const storedLive = (await Promise.all(liveEntries.blobs.slice(0, 1_000).map(async ({ key }) => {
@@ -262,8 +312,10 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
   }
 
   const currentDay = daily[daily.length - 1];
-  const sessions7d = daily.reduce((total, day) => total + (day.sessions ?? 0), 0);
-  const activeSeconds7d = daily.reduce((total, day) => total + (day.activeSeconds ?? 0), 0);
+  const todayActiveSeconds = todaySessions.reduce((total, session) => total + session.activeSeconds, 0);
+  const activeSeconds7d = storedSessions.reduce((total, session) => total + session.activeSeconds, 0);
+  const todayDurations = todaySessions.map((session) => session.activeSeconds);
+  const durations7d = storedSessions.map((session) => session.activeSeconds);
   return {
     generatedAt: now.toISOString(),
     liveWindowSeconds: LIVE_WINDOW_SECONDS,
@@ -273,10 +325,16 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
       pageviewsToday: currentDay.pageviews,
       visitors7d: allVisitors.size,
       pageviews7d: daily.reduce((total, day) => total + day.pageviews, 0),
-      averageTimeTodaySeconds: currentDay.sessions > 0
-        ? Math.round(currentDay.activeSeconds / currentDay.sessions)
+      sessionsToday: todaySessions.length,
+      sessions7d: storedSessions.length,
+      averageTimeTodaySeconds: todaySessions.length > 0
+        ? Math.round(todayActiveSeconds / todaySessions.length)
         : 0,
-      averageTime7dSeconds: sessions7d > 0 ? Math.round(activeSeconds7d / sessions7d) : 0,
+      averageTime7dSeconds: storedSessions.length > 0 ? Math.round(activeSeconds7d / storedSessions.length) : 0,
+      medianTimeTodaySeconds: median(todayDurations),
+      medianTime7dSeconds: median(durations7d),
+      engagedSessionsTodayPercent: engagedPercent(todaySessions),
+      engagedSessions7dPercent: engagedPercent(storedSessions),
     },
     trend: daily.map((day) => ({
       date: day.date,
