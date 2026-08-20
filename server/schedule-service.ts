@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type {
   AudienceLanguage,
   CinemaScreening,
@@ -236,6 +237,15 @@ type MultikinoFilm = {
 type MultikinoResponse = {
   result?: MultikinoFilm[] | null;
   responseCode?: number;
+};
+
+type MultikinoBridgeResponse = {
+  results?: Array<{
+    cinemaId: string;
+    date: string;
+    data: MultikinoResponse;
+  }>;
+  total?: number;
 };
 
 type HeliosMovie = {
@@ -864,11 +874,90 @@ async function createAnonymousMultikinoSession() {
   }
 }
 
+function multikinoRows(
+  data: MultikinoResponse,
+  cinema: Cinema,
+  audienceLanguage: AudienceLanguage,
+) {
+  return (data.result ?? []).flatMap((film): RawShowing[] =>
+    (film.showingGroups ?? []).flatMap((group) =>
+      (group.sessions ?? []).flatMap((session): RawShowing[] => {
+        const languageType = classifyMultikinoLanguage(session.attributes, audienceLanguage);
+        const bookingUrl = safeMultikinoBookingUrl(session.bookingUrl);
+        if (
+          !languageType || !bookingUrl || !isUpcoming(session.startTime) ||
+          (audienceLanguage === "en" && languageType === "original" && MULTIKINO_NON_ENGLISH_ORIGINAL_IDS.has(film.filmId)) ||
+          session.isSoldOut || session.isBookingAvailable === false
+        ) return [];
+
+        return [{
+          provider: "Multikino",
+          filmId: film.filmId,
+          title: film.filmTitle.trim(),
+          posterUrl: safePosterUrl(film.posterImageSrc, "www.multikino.pl"),
+          genre: multikinoGenre(film.genres, audienceLanguage),
+          releaseYear: film.releaseYear ?? (film.releaseDate ? Number(film.releaseDate.slice(0, 4)) : undefined),
+          runtimeMinutes: film.runningTime,
+          cinema,
+          languageType,
+          showtime: {
+            time: session.startTime.slice(11, 16),
+            date: session.startTime.slice(0, 10),
+            startsAt: session.showTimeWithTimeZone ?? session.startTime,
+            bookingUrl,
+            sessionId: session.sessionId,
+          },
+        }];
+      }),
+    ),
+  );
+}
+
+async function fetchMultikinoViaEdge(
+  dates: string[],
+  audienceLanguage: AudienceLanguage,
+  city: CityId,
+): Promise<ProviderBatch | null> {
+  const deployUrl = process.env.DEPLOY_PRIME_URL ?? process.env.URL;
+  const token = process.env.CINEDAY_ADMIN_TOKEN;
+  if (!deployUrl || !token || city !== "warsaw") return null;
+
+  const body = JSON.stringify({ dates });
+  const timestamp = Date.now().toString();
+  const signature = createHmac("sha256", token).update(`${timestamp}.${body}`).digest("hex");
+  const data = await fetchJson<MultikinoBridgeResponse>(`${deployUrl}/api/internal/multikino`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-CineDay-Signature": signature,
+      "X-CineDay-Timestamp": timestamp,
+    },
+    body,
+  });
+  const cinemas = new Map(MULTIKINO_CINEMAS[city].map((cinema) => [cinema.id, cinema]));
+  const results = (data.results ?? []).filter((result) => cinemas.has(result.cinemaId));
+  const rows = results.flatMap((result) => multikinoRows(result.data, cinemas.get(result.cinemaId)!, audienceLanguage));
+  const total = dates.length * MULTIKINO_CINEMAS[city].length;
+
+  return {
+    rows: await localizeRows(rows, audienceLanguage),
+    status: providerStatus("Multikino", results.length, data.total ?? total),
+  };
+}
+
 async function fetchMultikino(
   dates: string[],
   audienceLanguage: AudienceLanguage,
   city: CityId,
 ): Promise<ProviderBatch> {
+  try {
+    const bridged = await fetchMultikinoViaEdge(dates, audienceLanguage, city);
+    if (bridged) return bridged;
+  } catch (reason) {
+    console.warn("Multikino edge bridge failed", reason instanceof Error ? reason.message : "Unknown error");
+  }
+
   let cookie: string;
   try {
     cookie = await createAnonymousMultikinoSession();
@@ -894,38 +983,7 @@ async function fetchMultikino(
       },
     });
 
-    return (data.result ?? []).flatMap((film): RawShowing[] =>
-      (film.showingGroups ?? []).flatMap((group) =>
-        (group.sessions ?? []).flatMap((session): RawShowing[] => {
-          const languageType = classifyMultikinoLanguage(session.attributes, audienceLanguage);
-          const bookingUrl = safeMultikinoBookingUrl(session.bookingUrl);
-          if (
-            !languageType || !bookingUrl || !isUpcoming(session.startTime) ||
-            (audienceLanguage === "en" && languageType === "original" && MULTIKINO_NON_ENGLISH_ORIGINAL_IDS.has(film.filmId)) ||
-            session.isSoldOut || session.isBookingAvailable === false
-          ) return [];
-
-          return [{
-            provider: "Multikino",
-            filmId: film.filmId,
-            title: film.filmTitle.trim(),
-            posterUrl: safePosterUrl(film.posterImageSrc, "www.multikino.pl"),
-            genre: multikinoGenre(film.genres, audienceLanguage),
-            releaseYear: film.releaseYear ?? (film.releaseDate ? Number(film.releaseDate.slice(0, 4)) : undefined),
-            runtimeMinutes: film.runningTime,
-            cinema,
-            languageType,
-            showtime: {
-              time: session.startTime.slice(11, 16),
-              date: session.startTime.slice(0, 10),
-              startsAt: session.showTimeWithTimeZone ?? session.startTime,
-              bookingUrl,
-              sessionId: session.sessionId,
-            },
-          }];
-        }),
-      ),
-    );
+    return multikinoRows(data, cinema, audienceLanguage);
   }));
 
   const settled = await settleJobs(jobs);
