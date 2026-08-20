@@ -6,6 +6,7 @@ import type {
   AnalyticsDevice,
   AnalyticsLiveSession,
   AnalyticsTrackPayload,
+  QuarterlyAnalyticsReport,
 } from "../app/analytics-types";
 import type { AudienceLanguage, CityId } from "../app/schedule-types";
 
@@ -76,6 +77,15 @@ function previousDates(today: string, count: number) {
     const date = new Date(cursor.getTime() - (count - index - 1) * 86_400_000);
     return date.toISOString().slice(0, 10);
   });
+}
+
+function datesBetween(startDate: string, endDate: string) {
+  const start = new Date(`${startDate}T12:00:00Z`);
+  const end = new Date(`${endDate}T12:00:00Z`);
+  const count = Math.floor((end.getTime() - start.getTime()) / 86_400_000) + 1;
+  return Array.from({ length: Math.max(0, count) }, (_, index) => (
+    new Date(start.getTime() + index * 86_400_000).toISOString().slice(0, 10)
+  ));
 }
 
 function visitorHash(visitorId: string) {
@@ -349,6 +359,93 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
       referrers: breakdown(referrers, referrerLabel),
     },
     live: active,
+  };
+}
+
+export async function getQuarterlyAnalytics(year: number, quarter: number): Promise<QuarterlyAnalyticsReport> {
+  const now = new Date();
+  const { date: today } = dateParts(now);
+  const startMonth = (quarter - 1) * 3;
+  const quarterStart = new Date(Date.UTC(year, startMonth, 1, 12)).toISOString().slice(0, 10);
+  const quarterEnd = new Date(Date.UTC(year, startMonth + 3, 0, 12)).toISOString().slice(0, 10);
+  const endDate = quarterEnd < today ? quarterEnd : today;
+  const dates = datesBetween(quarterStart, endDate);
+  const analytics = store(ANALYTICS_STORE);
+  const daily: DailyAnalytics[] = [];
+
+  for (let index = 0; index < dates.length; index += 20) {
+    const batch = dates.slice(index, index + 20);
+    const values = await Promise.all(batch.map(async (date) => {
+      const value = await analytics.get(date, { type: "json", consistency: "strong" }) as DailyAnalytics | null;
+      return value ?? emptyDay(date);
+    }));
+    daily.push(...values);
+  }
+
+  const pages: Counter = {};
+  const languages: Counter = {};
+  const cities: Counter = {};
+  const devices: Counter = {};
+  const referrers: Counter = {};
+  const hourTotals = Array.from({ length: 24 }, () => 0);
+  const visitors = new Set<string>();
+  const sessionsById = new Map<string, StoredSession>();
+
+  for (const day of daily) {
+    day.visitors.forEach((visitor) => visitors.add(visitor));
+    mergeCounter(pages, day.pages);
+    mergeCounter(languages, day.languages);
+    mergeCounter(cities, day.cities);
+    mergeCounter(devices, day.devices);
+    mergeCounter(referrers, day.referrers);
+    day.hours.forEach((value, hour) => {
+      hourTotals[hour] = (hourTotals[hour] ?? 0) + value;
+    });
+    for (const session of Object.values(day.sessionDetails ?? {})) {
+      const previous = sessionsById.get(session.id);
+      if (!previous || session.lastSeen > previous.lastSeen) sessionsById.set(session.id, session);
+    }
+  }
+
+  const sessions = [...sessionsById.values()];
+  const activeSeconds = daily.reduce((total, day) => total + day.activeSeconds, 0);
+  const sessionActiveSeconds = sessions.reduce((total, session) => total + session.activeSeconds, 0);
+  const unlimited = Number.MAX_SAFE_INTEGER;
+
+  return {
+    generatedAt: now.toISOString(),
+    year,
+    quarter,
+    startDate: quarterStart,
+    endDate,
+    summary: {
+      visitors: visitors.size,
+      pageviews: daily.reduce((total, day) => total + day.pageviews, 0),
+      sessions: sessions.length,
+      activeSeconds,
+      averageSessionSeconds: sessions.length > 0 ? Math.round(sessionActiveSeconds / sessions.length) : 0,
+      medianSessionSeconds: median(sessions.map((session) => session.activeSeconds)),
+      engagedSessionsPercent: engagedPercent(sessions),
+    },
+    daily: daily.map((day) => ({
+      date: day.date,
+      visitors: day.visitors.length,
+      pageviews: day.pageviews,
+      sessions: day.sessions,
+      activeSeconds: day.activeSeconds,
+    })),
+    breakdowns: {
+      pages: breakdown(pages, pageLabel, unlimited),
+      languages: breakdown(languages, languageLabel, unlimited),
+      cities: breakdown(cities, cityLabel, unlimited),
+      devices: breakdown(devices, deviceLabel, unlimited),
+      referrers: breakdown(referrers, referrerLabel, unlimited),
+      hours: hourTotals.map((value, hour) => ({
+        key: String(hour).padStart(2, "0"),
+        label: `${String(hour).padStart(2, "0")}:00`,
+        value,
+      })).filter((item) => item.value > 0),
+    },
   };
 }
 

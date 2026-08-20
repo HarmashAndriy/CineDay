@@ -1552,11 +1552,63 @@ input:focus-visible,
   letter-spacing: -0.068em;
 }
 
-.admin-heading > p {
+.admin-heading > p,
+.admin-heading-aside > p {
   margin: 0 0 4px;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.65;
+}
+
+.admin-heading-aside {
+  display: grid;
+  gap: 20px;
+}
+
+.admin-report-export {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.6fr) minmax(170px, 1fr);
+  gap: 8px;
+}
+
+.admin-report-export select,
+.admin-report-export button {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.admin-report-export select {
+  padding: 0 34px 0 12px;
+  background: var(--panel-raised);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.admin-report-export button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding-inline: 14px;
+  border-color: rgba(142, 178, 255, 0.34);
+  background: rgba(142, 178, 255, 0.11);
+  color: var(--blue);
+  cursor: pointer;
+}
+
+.admin-report-export button span {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.admin-report-export button:disabled,
+.admin-report-export select:disabled {
+  cursor: wait;
+  opacity: 0.58;
 }
 
 .admin-banner {
@@ -1949,8 +2001,18 @@ input:focus-visible,
     padding: 46px 0 28px;
   }
 
-  .admin-heading > p {
+  .admin-heading > p,
+  .admin-heading-aside > p {
     max-width: 470px;
+  }
+
+  .admin-heading-aside {
+    gap: 14px;
+  }
+
+  .admin-report-export {
+    grid-template-columns: 112px minmax(0, 1fr);
+    max-width: 430px;
   }
 
   .admin-metrics {

@@ -4,7 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#edf3f8" />
-    <meta name="color-scheme" content="light" />
+    <script>
+      (() => {
+        try {
+          const saved = localStorage.getItem("kinoden:theme:v1");
+          const preference = saved === "light" || saved === "dark" ? saved : "system";
+          const resolved = preference === "system"
+            ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+            : preference;
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.dataset.themePreference = preference;
+          document.documentElement.style.colorScheme = resolved;
+          document.querySelector('meta[name="theme-color"]').content = resolved === "dark" ? "#0f1b29" : "#edf3f8";
+        } catch {}
+      })();
+    </script>
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="robots" content="index, follow" />
     <title>Кінодень — кіно українською у Варшаві й Кракові</title>
     <meta name="description" content="Знаходь фільми з українським дубляжем, субтитрами та оригінальною доріжкою у кінотеатрах Варшави й Кракова." />

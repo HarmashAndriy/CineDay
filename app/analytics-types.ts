@@ -37,6 +37,40 @@ export type AnalyticsLiveSession = {
   referrer: string;
 };
 
+export type QuarterlyAnalyticsDay = {
+  date: string;
+  visitors: number;
+  pageviews: number;
+  sessions: number;
+  activeSeconds: number;
+};
+
+export type QuarterlyAnalyticsReport = {
+  generatedAt: string;
+  year: number;
+  quarter: number;
+  startDate: string;
+  endDate: string;
+  summary: {
+    visitors: number;
+    pageviews: number;
+    sessions: number;
+    activeSeconds: number;
+    averageSessionSeconds: number;
+    medianSessionSeconds: number;
+    engagedSessionsPercent: number;
+  };
+  daily: QuarterlyAnalyticsDay[];
+  breakdowns: {
+    pages: AnalyticsBreakdownItem[];
+    languages: AnalyticsBreakdownItem[];
+    cities: AnalyticsBreakdownItem[];
+    devices: AnalyticsBreakdownItem[];
+    referrers: AnalyticsBreakdownItem[];
+    hours: AnalyticsBreakdownItem[];
+  };
+};
+
 export type AdminAnalyticsResponse = {
   generatedAt: string;
   liveWindowSeconds: number;

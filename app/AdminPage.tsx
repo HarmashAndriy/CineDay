@@ -9,6 +9,18 @@ const ADMIN_TOKEN_KEY = "cineday:admin-session:v1";
 const REFRESH_INTERVAL_MS = 15_000;
 const MIN_SESSION_SAMPLE = 10;
 
+function quarterOptions(count = 6) {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentQuarter = Math.floor(now.getMonth() / 3) + 1;
+  return Array.from({ length: count }, (_, index) => {
+    const absoluteQuarter = currentYear * 4 + currentQuarter - 1 - index;
+    const year = Math.floor(absoluteQuarter / 4);
+    const quarter = (absoluteQuarter % 4) + 1;
+    return { value: `${year}-${quarter}`, label: `Q${quarter} ${year}`, year, quarter };
+  });
+}
+
 function readAdminToken() {
   return window.sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? "";
 }
@@ -154,6 +166,10 @@ export function AdminPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [authAttempt, setAuthAttempt] = useState(0);
+  const reportOptions = useMemo(() => quarterOptions(), []);
+  const [reportQuarter, setReportQuarter] = useState(reportOptions[0].value);
+  const [exportingReport, setExportingReport] = useState(false);
+  const [reportError, setReportError] = useState("");
 
   useEffect(() => {
     document.title = "CineDay — Адмін";
@@ -222,6 +238,35 @@ export function AdminPage() {
     setError("");
   }
 
+  async function downloadQuarterReport() {
+    const [year, quarter] = reportQuarter.split("-").map(Number);
+    setExportingReport(true);
+    setReportError("");
+    try {
+      const response = await fetch(`/api/admin/analytics/export?year=${year}&quarter=${quarter}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error ?? "Не вдалося сформувати квартальний звіт.");
+      }
+      const workbook = await response.blob();
+      const objectUrl = URL.createObjectURL(workbook);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `CineDay-analytics-${year}-Q${quarter}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+    } catch (exportError) {
+      setReportError(exportError instanceof Error ? exportError.message : "Не вдалося сформувати квартальний звіт.");
+    } finally {
+      setExportingReport(false);
+    }
+  }
+
   if (!token) {
     return <LoginPanel error={error} loading={loading} onLogin={login} />;
   }
@@ -267,10 +312,25 @@ export function AdminPage() {
           <p className="section-kicker">СТАТИСТИКА В РЕАЛЬНОМУ ЧАСІ</p>
           <h1>Що відбувається<br />на CineDay?</h1>
         </div>
-        <p>Анонімна статистика без збереження IP, імен чи контактних даних. “Відвідувач” — це один браузер.</p>
+        <div className="admin-heading-aside">
+          <p>Анонімна статистика без збереження IP, імен чи контактних даних. “Відвідувач” — це один браузер.</p>
+          <div className="admin-report-export">
+            <label>
+              <span className="sr-only">Квартал звіту</span>
+              <select value={reportQuarter} onChange={(event) => setReportQuarter(event.target.value)} disabled={exportingReport}>
+                {reportOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+            <button type="button" onClick={() => void downloadQuarterReport()} disabled={exportingReport}>
+              <span aria-hidden="true">↓</span>
+              {exportingReport ? "Формуємо…" : "Завантажити Excel"}
+            </button>
+          </div>
+        </div>
       </section>
 
       {error && <div className="admin-banner" role="alert">{error}</div>}
+      {reportError && <div className="admin-banner" role="alert">{reportError}</div>}
 
       <section className="admin-metrics" aria-label="Основні показники">
         <article className="admin-metric admin-metric-live">

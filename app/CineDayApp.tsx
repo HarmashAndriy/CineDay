@@ -10,11 +10,18 @@ type Selection = "today" | "tomorrow" | "weekend" | "custom";
 type DatePreference = { selection: Selection; customDate: string };
 type ActivePage = "schedule" | "repertoire";
 type ShowtimeDateMode = "none" | "weekday" | "date";
+type ThemePreference = "system" | "light" | "dark";
 
 const DAY_MS = 86_400_000;
 const STORAGE_KEY = "kinoden:selected-date:v1";
 const LANGUAGE_STORAGE_KEY = "kinoden:language:v1";
 const CITY_STORAGE_KEY = "kinoden:city:v1";
+const THEME_STORAGE_KEY = "kinoden:theme:v1";
+
+function readThemePreference(): ThemePreference {
+  const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+  return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+}
 
 function text(language: AudienceLanguage, ukrainian: string, english: string) {
   return language === "uk" ? ukrainian : english;
@@ -248,15 +255,25 @@ function SiteHeader({
   activePage,
   language,
   city,
+  themePreference,
   onLanguageChange,
   onCityChange,
+  onThemePreferenceChange,
 }: {
   activePage: ActivePage;
   language: AudienceLanguage;
   city: CityId;
+  themePreference: ThemePreference;
   onLanguageChange: (language: AudienceLanguage) => void;
   onCityChange: (city: CityId) => void;
+  onThemePreferenceChange: (theme: ThemePreference) => void;
 }) {
+  const themeOptions = [
+    { value: "system", icon: "◐", uk: "Автоматична тема", en: "Automatic theme" },
+    { value: "light", icon: "☀", uk: "Світла тема", en: "Light theme" },
+    { value: "dark", icon: "☾", uk: "Темна тема", en: "Dark theme" },
+  ] as const;
+
   return (
     <header className="topbar">
       <a className="brand" href="/" aria-label={text(language, "Кінодень — на головну", "CineDay — home")}>
@@ -291,6 +308,21 @@ function SiteHeader({
             </button>
           ))}
         </div>
+        <div className="theme-switcher" role="group" aria-label={text(language, "Тема сайту", "Site theme")}>
+          {themeOptions.map((option) => (
+            <button
+              className={themePreference === option.value ? "active" : ""}
+              type="button"
+              aria-label={language === "uk" ? option.uk : option.en}
+              aria-pressed={themePreference === option.value}
+              title={language === "uk" ? option.uk : option.en}
+              onClick={() => onThemePreferenceChange(option.value)}
+              key={option.value}
+            >
+              <span aria-hidden="true">{option.icon}</span>
+            </button>
+          ))}
+        </div>
       </div>
       <nav className="header-nav" aria-label={text(language, "Основна навігація", "Main navigation")}>
         <a className={activePage === "schedule" ? "active" : ""} href="/" aria-current={activePage === "schedule" ? "page" : undefined}>
@@ -310,13 +342,13 @@ function LoadingCards({ language }: { language: AudienceLanguage }) {
       <span className="sr-only">{text(language, "Оновлюємо живий розклад…", "Updating the live schedule…")}</span>
       {[0, 1].map((item) => (
         <article className="movie-card loading-card" key={item}>
-          <Skeleton height={250} borderRadius={0} baseColor="#17191e" highlightColor="#22252c" />
+          <Skeleton height={250} borderRadius={0} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
           <div className="movie-content">
-            <Skeleton width="66%" height={25} baseColor="#1d2026" highlightColor="#292d35" />
-            <Skeleton width="42%" height={12} baseColor="#1d2026" highlightColor="#292d35" />
+            <Skeleton width="66%" height={25} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
+            <Skeleton width="42%" height={12} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
             <div className="loading-cinema">
-              <Skeleton width="48%" height={14} baseColor="#1d2026" highlightColor="#292d35" />
-              <Skeleton width="82%" height={42} borderRadius={11} baseColor="#1d2026" highlightColor="#292d35" />
+              <Skeleton width="48%" height={14} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
+              <Skeleton width="82%" height={42} borderRadius={11} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
             </div>
           </div>
         </article>
@@ -441,13 +473,17 @@ function MovieCard({
 function SchedulePage({
   language,
   city,
+  themePreference,
   onLanguageChange,
   onCityChange,
+  onThemePreferenceChange,
 }: {
   language: AudienceLanguage;
   city: CityId;
+  themePreference: ThemePreference;
   onLanguageChange: (language: AudienceLanguage) => void;
   onCityChange: (city: CityId) => void;
+  onThemePreferenceChange: (theme: ThemePreference) => void;
 }) {
   const today = useMemo(() => {
     const current = new Date();
@@ -583,8 +619,10 @@ function SchedulePage({
         activePage="schedule"
         language={language}
         city={city}
+        themePreference={themePreference}
         onLanguageChange={onLanguageChange}
         onCityChange={onCityChange}
+        onThemePreferenceChange={onThemePreferenceChange}
       />
 
       <section className="intro" id="top">
@@ -767,13 +805,17 @@ function SchedulePage({
 function RepertoirePage({
   language,
   city,
+  themePreference,
   onLanguageChange,
   onCityChange,
+  onThemePreferenceChange,
 }: {
   language: AudienceLanguage;
   city: CityId;
+  themePreference: ThemePreference;
   onLanguageChange: (language: AudienceLanguage) => void;
   onCityChange: (city: CityId) => void;
+  onThemePreferenceChange: (theme: ThemePreference) => void;
 }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const requestKey = `${city}:${language}:${refreshKey}`;
@@ -838,8 +880,10 @@ function RepertoirePage({
         activePage="repertoire"
         language={language}
         city={city}
+        themePreference={themePreference}
         onLanguageChange={onLanguageChange}
         onCityChange={onCityChange}
+        onThemePreferenceChange={onThemePreferenceChange}
       />
 
       <section className="intro" id="top">
@@ -909,14 +953,18 @@ function FilmDetailPage({
   movieId,
   language,
   city,
+  themePreference,
   onLanguageChange,
   onCityChange,
+  onThemePreferenceChange,
 }: {
   movieId: string;
   language: AudienceLanguage;
   city: CityId;
+  themePreference: ThemePreference;
   onLanguageChange: (language: AudienceLanguage) => void;
   onCityChange: (city: CityId) => void;
+  onThemePreferenceChange: (theme: ThemePreference) => void;
 }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const requestKey = `${city}:${language}:${movieId}:${refreshKey}`;
@@ -1005,8 +1053,10 @@ function FilmDetailPage({
       activePage="repertoire"
       language={language}
       city={city}
+      themePreference={themePreference}
       onLanguageChange={onLanguageChange}
       onCityChange={onCityChange}
+      onThemePreferenceChange={onThemePreferenceChange}
     />
   );
 
@@ -1140,6 +1190,7 @@ function FilmDetailPage({
 export function CineDayApp() {
   const [language, setLanguage] = useState<AudienceLanguage>(readLanguage);
   const [city, setCity] = useState<CityId>(readCity);
+  const [themePreference, setThemePreference] = useState<ThemePreference>(readThemePreference);
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
 
   useAnalytics({ path, language, city });
@@ -1153,6 +1204,25 @@ export function CineDayApp() {
     window.localStorage.setItem(CITY_STORAGE_KEY, city);
   }, [city]);
 
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      const resolved = themePreference === "system"
+        ? (media.matches ? "dark" : "light")
+        : themePreference;
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.dataset.themePreference = themePreference;
+      document.documentElement.style.colorScheme = resolved;
+      const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (themeColor) themeColor.content = resolved === "dark" ? "#0f1b29" : "#edf3f8";
+    };
+
+    window.localStorage.setItem(THEME_STORAGE_KEY, themePreference);
+    applyTheme();
+    if (themePreference === "system") media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
+  }, [themePreference]);
+
   if (path === "/admin") return <AdminPage />;
 
   const filmMatch = path.match(/^\/film\/([^/]+)$/);
@@ -1162,13 +1232,15 @@ export function CineDayApp() {
         movieId={decodeURIComponent(filmMatch[1])}
         language={language}
         city={city}
+        themePreference={themePreference}
         onLanguageChange={setLanguage}
         onCityChange={setCity}
+        onThemePreferenceChange={setThemePreference}
       />
     );
   }
 
   return path === "/repertuar"
-    ? <RepertoirePage language={language} city={city} onLanguageChange={setLanguage} onCityChange={setCity} />
-    : <SchedulePage language={language} city={city} onLanguageChange={setLanguage} onCityChange={setCity} />;
+    ? <RepertoirePage language={language} city={city} themePreference={themePreference} onLanguageChange={setLanguage} onCityChange={setCity} onThemePreferenceChange={setThemePreference} />
+    : <SchedulePage language={language} city={city} themePreference={themePreference} onLanguageChange={setLanguage} onCityChange={setCity} onThemePreferenceChange={setThemePreference} />;
 }
