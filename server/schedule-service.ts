@@ -863,7 +863,8 @@ async function fetchMultikino(
   let cookie: string;
   try {
     cookie = await createAnonymousMultikinoSession();
-  } catch {
+  } catch (reason) {
+    console.warn("Multikino anonymous session failed", reason instanceof Error ? reason.message : "Unknown error");
     return { rows: [], status: { name: "Multikino", status: "error" } };
   }
 
@@ -919,6 +920,13 @@ async function fetchMultikino(
 
   const settled = await settleJobs(jobs);
   const fulfilled = settled.filter((result) => result.status === "fulfilled");
+  if (fulfilled.length === 0 && settled.length > 0) {
+    const reasons = settled
+      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+      .slice(0, 3)
+      .map((result) => result.reason instanceof Error ? result.reason.message : "Unknown error");
+    console.warn("Multikino showtime requests failed", reasons);
+  }
   return {
     rows: await localizeRows(fulfilled.flatMap((result) => result.value), audienceLanguage),
     status: providerStatus("Multikino", fulfilled.length, jobs.length),
