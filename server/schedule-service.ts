@@ -247,8 +247,6 @@ type MultikinoSnapshot = {
   total?: number;
 };
 
-const MULTIKINO_SNAPSHOT_URL = "https://raw.githubusercontent.com/HarmashAndriy/CineDay/data/multikino.json";
-
 type HeliosMovie = {
   id: number;
   sourceId: string;
@@ -921,8 +919,9 @@ async function fetchMultikinoSnapshot(
 ): Promise<ProviderBatch | null> {
   if (city !== "warsaw") return null;
 
-  const cacheBucket = Math.floor(Date.now() / (5 * 60 * 1000));
-  const data = await fetchJson<MultikinoSnapshot>(`${MULTIKINO_SNAPSHOT_URL}?v=${cacheBucket}`, {
+  const deployUrl = process.env.DEPLOY_PRIME_URL ?? process.env.URL;
+  if (!deployUrl) return null;
+  const data = await fetchJson<MultikinoSnapshot>(`${deployUrl}/multikino.json`, {
     headers: { Accept: "application/json" },
   });
   const cinemas = new Map(MULTIKINO_CINEMAS[city].map((cinema) => [cinema.id, cinema]));
