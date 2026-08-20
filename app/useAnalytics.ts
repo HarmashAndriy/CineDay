@@ -3,6 +3,8 @@ import type { AnalyticsDevice, AnalyticsTrackPayload } from "./analytics-types";
 import type { AudienceLanguage, CityId } from "./schedule-types";
 
 const VISITOR_STORAGE_KEY = "cineday:anonymous-visitor:v1";
+const PRIVATE_SESSION_KEY = "cineday:anonymous-session:v1";
+const ANALYTICS_ENDPOINT = "/api/pulse";
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const MAX_HEARTBEAT_SECONDS = 30;
 
@@ -12,10 +14,14 @@ function randomVisitorId() {
 }
 
 function visitorId() {
-  const existing = window.localStorage.getItem(VISITOR_STORAGE_KEY);
+  const privacyMode = navigator.doNotTrack === "1"
+    || Boolean((navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl);
+  const storage = privacyMode ? window.sessionStorage : window.localStorage;
+  const key = privacyMode ? PRIVATE_SESSION_KEY : VISITOR_STORAGE_KEY;
+  const existing = storage.getItem(key);
   if (existing) return existing;
   const created = randomVisitorId();
-  window.localStorage.setItem(VISITOR_STORAGE_KEY, created);
+  storage.setItem(key, created);
   return created;
 }
 
@@ -36,10 +42,18 @@ function referrerHost() {
 }
 
 function sendAnalytics(payload: AnalyticsTrackPayload) {
-  void fetch("/api/analytics/track", {
+  const body = JSON.stringify(payload);
+  if (document.visibilityState === "hidden" && typeof navigator.sendBeacon === "function") {
+    const accepted = navigator.sendBeacon(
+      ANALYTICS_ENDPOINT,
+      new Blob([body], { type: "application/json" }),
+    );
+    if (accepted) return;
+  }
+  void fetch(ANALYTICS_ENDPOINT, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body,
     keepalive: true,
   }).catch(() => undefined);
 }
@@ -54,7 +68,7 @@ export function useAnalytics({
   city: CityId;
 }) {
   useEffect(() => {
-    if (path === "/admin" || navigator.doNotTrack === "1") return;
+    if (path === "/admin") return;
 
     const id = visitorId();
     const basePayload = (): Omit<AnalyticsTrackPayload, "event"> => ({

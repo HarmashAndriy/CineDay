@@ -38,7 +38,7 @@ export default async function analyticsTrack(request: Request) {
 }
 
 export const config: Config = {
-  path: "/api/analytics/track",
+  path: ["/api/pulse", "/api/analytics/track"],
   rateLimit: {
     windowLimit: 120,
     windowSize: 60,
