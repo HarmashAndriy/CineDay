@@ -2,7 +2,9 @@
 
 import Skeleton from "react-loading-skeleton";
 import { useEffect, useMemo, useState } from "react";
+import { AdminPage } from "./AdminPage";
 import type { AudienceLanguage, CityId, LanguageType, Movie, ScheduleResponse } from "./schedule-types";
+import { useAnalytics } from "./useAnalytics";
 
 type Selection = "today" | "tomorrow" | "weekend" | "custom";
 type DatePreference = { selection: Selection; customDate: string };
@@ -795,6 +797,8 @@ export function CineDayApp() {
   const [city, setCity] = useState<CityId>(readCity);
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
 
+  useAnalytics({ path, language, city });
+
   useEffect(() => {
     window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
     document.documentElement.lang = language;
@@ -803,6 +807,8 @@ export function CineDayApp() {
   useEffect(() => {
     window.localStorage.setItem(CITY_STORAGE_KEY, city);
   }, [city]);
+
+  if (path === "/admin") return <AdminPage />;
 
   return path === "/repertuar"
     ? <RepertoirePage language={language} city={city} onLanguageChange={setLanguage} onCityChange={setCity} />

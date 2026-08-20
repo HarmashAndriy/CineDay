@@ -15,12 +15,14 @@
     "lint": "eslint . --ignore-pattern dist"
   },
   "dependencies": {
+    "@netlify/blobs": "^11.0.1",
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "react-loading-skeleton": "3.5.0"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",
+    "@netlify/functions": "^6.0.0",
     "@openai/sites-vite-plugin": "0.1.0",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",

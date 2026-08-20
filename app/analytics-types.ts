@@ -1,0 +1,58 @@
+import type { AudienceLanguage, CityId } from "./schedule-types";
+
+export type AnalyticsDevice = "mobile" | "tablet" | "desktop";
+export type AnalyticsEvent = "pageview" | "heartbeat";
+
+export type AnalyticsTrackPayload = {
+  event: AnalyticsEvent;
+  visitorId: string;
+  path: string;
+  language: AudienceLanguage;
+  city: CityId;
+  device: AnalyticsDevice;
+  referrer: string;
+};
+
+export type AnalyticsBreakdownItem = {
+  key: string;
+  label: string;
+  value: number;
+};
+
+export type AnalyticsTrendDay = {
+  date: string;
+  pageviews: number;
+  visitors: number;
+};
+
+export type AnalyticsLiveSession = {
+  id: string;
+  firstSeen: string;
+  lastSeen: string;
+  path: string;
+  language: AudienceLanguage;
+  city: CityId;
+  device: AnalyticsDevice;
+  referrer: string;
+};
+
+export type AdminAnalyticsResponse = {
+  generatedAt: string;
+  liveWindowSeconds: number;
+  summary: {
+    online: number;
+    visitorsToday: number;
+    pageviewsToday: number;
+    visitors7d: number;
+    pageviews7d: number;
+  };
+  trend: AnalyticsTrendDay[];
+  breakdowns: {
+    pages: AnalyticsBreakdownItem[];
+    languages: AnalyticsBreakdownItem[];
+    cities: AnalyticsBreakdownItem[];
+    devices: AnalyticsBreakdownItem[];
+    referrers: AnalyticsBreakdownItem[];
+  };
+  live: AnalyticsLiveSession[];
+};
