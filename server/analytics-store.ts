@@ -12,6 +12,7 @@ import type { AudienceLanguage, CityId } from "../app/schedule-types";
 const ANALYTICS_STORE = "cineday-analytics";
 const LIVE_STORE = "cineday-live";
 const LIVE_WINDOW_SECONDS = 90;
+const SESSION_GAP_MS = 30 * 60_000;
 const LIVE_RETENTION_MS = 7 * 86_400_000;
 const MAX_DAILY_VISITORS = 10_000;
 const MAX_COUNTER_KEYS = 100;
@@ -22,6 +23,8 @@ type Counter = Record<string, number>;
 type DailyAnalytics = {
   date: string;
   pageviews: number;
+  sessions: number;
+  activeSeconds: number;
   visitors: string[];
   pages: Counter;
   languages: Counter;
@@ -34,6 +37,8 @@ type DailyAnalytics = {
 
 type StoredLiveSession = AnalyticsLiveSession & {
   pageviews: number;
+  sessionStartedAt: string;
+  activeSeconds: number;
 };
 
 function store(name: string) {
@@ -72,6 +77,8 @@ function emptyDay(date: string): DailyAnalytics {
   return {
     date,
     pageviews: 0,
+    sessions: 0,
+    activeSeconds: 0,
     visitors: [],
     pages: {},
     languages: {},
@@ -88,7 +95,12 @@ function increment(counter: Counter, key: string) {
   counter[safeKey] = (counter[safeKey] ?? 0) + 1;
 }
 
-async function updateDailyAnalytics(payload: AnalyticsTrackPayload, hashedVisitor: string, now: Date) {
+async function updateDailyAnalytics(
+  payload: AnalyticsTrackPayload,
+  hashedVisitor: string,
+  now: Date,
+  isNewSession: boolean,
+) {
   const analytics = store(ANALYTICS_STORE);
   const { date, hour } = dateParts(now);
 
@@ -97,18 +109,24 @@ async function updateDailyAnalytics(payload: AnalyticsTrackPayload, hashedVisito
       data: DailyAnalytics;
       etag?: string;
     } | null;
-    const next = current ? structuredClone(current.data) : emptyDay(date);
+    const next = current
+      ? { ...emptyDay(date), ...structuredClone(current.data) }
+      : emptyDay(date);
     const visitors = new Set(next.visitors);
 
-    next.pageviews += 1;
-    if (visitors.size < MAX_DAILY_VISITORS) visitors.add(hashedVisitor);
-    next.visitors = [...visitors];
-    increment(next.pages, payload.path);
-    increment(next.languages, payload.language);
-    increment(next.cities, payload.city);
-    increment(next.devices, payload.device);
-    increment(next.referrers, payload.referrer);
-    next.hours[hour] = (next.hours[hour] ?? 0) + 1;
+    if (payload.event === "pageview") {
+      next.pageviews += 1;
+      if (visitors.size < MAX_DAILY_VISITORS) visitors.add(hashedVisitor);
+      next.visitors = [...visitors];
+      increment(next.pages, payload.path);
+      increment(next.languages, payload.language);
+      increment(next.cities, payload.city);
+      increment(next.devices, payload.device);
+      increment(next.referrers, payload.referrer);
+      next.hours[hour] = (next.hours[hour] ?? 0) + 1;
+    }
+    if (isNewSession) next.sessions += 1;
+    next.activeSeconds += payload.activeSeconds ?? 0;
     next.updatedAt = now.toISOString();
 
     const result = current?.etag
@@ -123,26 +141,31 @@ async function updateDailyAnalytics(payload: AnalyticsTrackPayload, hashedVisito
 async function updateLiveSession(payload: AnalyticsTrackPayload, hashedVisitor: string, now: Date) {
   const live = store(LIVE_STORE);
   const previous = await live.get(hashedVisitor, { type: "json", consistency: "strong" }) as StoredLiveSession | null;
+  const previousLastSeen = previous ? new Date(previous.lastSeen).getTime() : 0;
+  const isNewSession = !previous || now.getTime() - previousLastSeen >= SESSION_GAP_MS;
   const record: StoredLiveSession = {
     id: hashedVisitor.slice(0, 8),
-    firstSeen: previous?.firstSeen ?? now.toISOString(),
+    firstSeen: isNewSession ? now.toISOString() : previous.firstSeen,
     lastSeen: now.toISOString(),
     path: payload.path,
     language: payload.language,
     city: payload.city,
     device: payload.device,
     referrer: previous?.referrer ?? payload.referrer,
-    pageviews: (previous?.pageviews ?? 0) + (payload.event === "pageview" ? 1 : 0),
+    pageviews: (isNewSession ? 0 : previous.pageviews ?? 0) + (payload.event === "pageview" ? 1 : 0),
+    sessionStartedAt: isNewSession ? now.toISOString() : previous.sessionStartedAt ?? previous.firstSeen,
+    activeSeconds: (isNewSession ? 0 : previous.activeSeconds ?? 0) + (payload.activeSeconds ?? 0),
   };
   await live.setJSON(hashedVisitor, record);
+  return isNewSession;
 }
 
 export async function recordAnalytics(payload: AnalyticsTrackPayload) {
   const now = new Date();
   const hashedVisitor = visitorHash(payload.visitorId);
-  await updateLiveSession(payload, hashedVisitor, now);
-  if (payload.event === "pageview") {
-    await updateDailyAnalytics(payload, hashedVisitor, now);
+  const isNewSession = await updateLiveSession(payload, hashedVisitor, now);
+  if (payload.event === "pageview" || isNewSession || (payload.activeSeconds ?? 0) > 0) {
+    await updateDailyAnalytics(payload, hashedVisitor, now, isNewSession);
   }
 }
 
@@ -162,6 +185,7 @@ function breakdown(counter: Counter, label: (key: string) => string, limit = 6):
 function pageLabel(key: string) {
   if (key === "/") return "Сеанси";
   if (key === "/repertuar") return "Репертуар";
+  if (key.startsWith("/film/")) return "Сторінка фільму";
   return key;
 }
 
@@ -238,6 +262,8 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
   }
 
   const currentDay = daily[daily.length - 1];
+  const sessions7d = daily.reduce((total, day) => total + (day.sessions ?? 0), 0);
+  const activeSeconds7d = daily.reduce((total, day) => total + (day.activeSeconds ?? 0), 0);
   return {
     generatedAt: now.toISOString(),
     liveWindowSeconds: LIVE_WINDOW_SECONDS,
@@ -247,6 +273,10 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
       pageviewsToday: currentDay.pageviews,
       visitors7d: allVisitors.size,
       pageviews7d: daily.reduce((total, day) => total + day.pageviews, 0),
+      averageTimeTodaySeconds: currentDay.sessions > 0
+        ? Math.round(currentDay.activeSeconds / currentDay.sessions)
+        : 0,
+      averageTime7dSeconds: sessions7d > 0 ? Math.round(activeSeconds7d / sessions7d) : 0,
     },
     trend: daily.map((day) => ({
       date: day.date,
@@ -294,11 +324,21 @@ export function parseAnalyticsPayload(value: unknown): AnalyticsTrackPayload | n
   const payload = value as Partial<AnalyticsTrackPayload>;
   const visitorIsValid = typeof payload.visitorId === "string"
     && /^[a-z0-9-]{16,80}$/i.test(payload.visitorId);
-  const path = payload.path === "/repertuar" ? "/repertuar" : payload.path === "/" ? "/" : null;
+  const path = typeof payload.path === "string" && (
+    payload.path === "/"
+    || payload.path === "/repertuar"
+    || /^\/film\/movie-[a-z0-9]{1,32}$/i.test(payload.path)
+  ) ? payload.path : null;
   const referrer = typeof payload.referrer === "string"
     && /^(direct|internal|[a-z0-9.-]{1,120})$/i.test(payload.referrer)
     ? payload.referrer.toLowerCase()
     : "direct";
+  const activeSeconds = typeof payload.activeSeconds === "number"
+    && Number.isFinite(payload.activeSeconds)
+    && payload.activeSeconds >= 0
+    && payload.activeSeconds <= 30
+    ? Math.round(payload.activeSeconds)
+    : 0;
 
   if (
     (payload.event !== "pageview" && payload.event !== "heartbeat")
@@ -317,5 +357,6 @@ export function parseAnalyticsPayload(value: unknown): AnalyticsTrackPayload | n
     city: payload.city,
     device: payload.device,
     referrer,
+    activeSeconds,
   };
 }

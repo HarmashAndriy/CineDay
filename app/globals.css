@@ -1571,7 +1571,7 @@ input:focus-visible,
 
 .admin-metrics {
   display: grid;
-  grid-template-columns: 1.12fr repeat(3, 1fr);
+  grid-template-columns: 1.12fr repeat(4, 1fr);
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -1618,6 +1618,11 @@ input:focus-visible,
   margin-top: 8px;
   color: #70737a;
   font-size: 10px;
+}
+
+.admin-metric-duration strong {
+  font-size: clamp(32px, 4vw, 54px);
+  line-height: 0.94;
 }
 
 .admin-metric-live {

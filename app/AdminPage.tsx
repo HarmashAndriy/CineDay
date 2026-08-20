@@ -16,6 +16,17 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat("uk-UA").format(value);
 }
 
+function formatDuration(value: number) {
+  if (value <= 0) return "—";
+  if (value < 60) return `${value} с`;
+  const minutes = Math.floor(value / 60);
+  const seconds = value % 60;
+  if (minutes < 60) return seconds > 0 ? `${minutes} хв ${seconds} с` : `${minutes} хв`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest > 0 ? `${hours} год ${rest} хв` : `${hours} год`;
+}
+
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("uk-UA", {
     timeZone: "Europe/Warsaw",
@@ -41,6 +52,7 @@ function timeAgo(value: string) {
 }
 
 function pathLabel(path: string) {
+  if (path.startsWith("/film/")) return "Сторінка фільму";
   return path === "/repertuar" ? "Репертуар" : "Сеанси";
 }
 
@@ -278,6 +290,12 @@ export function AdminPage() {
           <strong>{formatNumber(data.summary.visitors7d)}</strong>
           <p>відвідувачів</p>
           <small>{formatNumber(data.summary.pageviews7d)} переглядів</small>
+        </article>
+        <article className="admin-metric admin-metric-duration">
+          <span>Сьогодні</span>
+          <strong>{formatDuration(data.summary.averageTimeTodaySeconds)}</strong>
+          <p>середній час на сайті</p>
+          <small>7 днів: {formatDuration(data.summary.averageTime7dSeconds)}</small>
         </article>
       </section>
 

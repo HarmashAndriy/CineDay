@@ -3,7 +3,8 @@ import type { AnalyticsDevice, AnalyticsTrackPayload } from "./analytics-types";
 import type { AudienceLanguage, CityId } from "./schedule-types";
 
 const VISITOR_STORAGE_KEY = "cineday:anonymous-visitor:v1";
-const HEARTBEAT_INTERVAL_MS = 30_000;
+const HEARTBEAT_INTERVAL_MS = 15_000;
+const MAX_HEARTBEAT_SECONDS = 30;
 
 function randomVisitorId() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -67,17 +68,36 @@ export function useAnalytics({
 
     sendAnalytics({ event: "pageview", ...basePayload() });
 
-    const heartbeat = () => {
-      if (document.visibilityState === "visible") {
-        sendAnalytics({ event: "heartbeat", ...basePayload() });
+    let activeSince = document.visibilityState === "visible" ? performance.now() : null;
+    const heartbeat = (includePresence = false) => {
+      if (activeSince === null) {
+        if (includePresence && document.visibilityState === "visible") {
+          sendAnalytics({ event: "heartbeat", activeSeconds: 0, ...basePayload() });
+          activeSince = performance.now();
+        }
+        return;
       }
+      const now = performance.now();
+      const activeSeconds = Math.min(MAX_HEARTBEAT_SECONDS, Math.max(0, Math.round((now - activeSince) / 1_000)));
+      if (activeSeconds > 0 || includePresence) {
+        sendAnalytics({ event: "heartbeat", activeSeconds, ...basePayload() });
+      }
+      activeSince = document.visibilityState === "visible" ? now : null;
     };
-    const interval = window.setInterval(heartbeat, HEARTBEAT_INTERVAL_MS);
-    document.addEventListener("visibilitychange", heartbeat);
+    const visibilityChanged = () => {
+      if (document.visibilityState === "hidden") heartbeat();
+      else heartbeat(true);
+    };
+    const pageHidden = () => heartbeat();
+    const interval = window.setInterval(() => heartbeat(), HEARTBEAT_INTERVAL_MS);
+    document.addEventListener("visibilitychange", visibilityChanged);
+    window.addEventListener("pagehide", pageHidden);
 
     return () => {
+      heartbeat();
       window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", heartbeat);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      window.removeEventListener("pagehide", pageHidden);
     };
   }, [city, language, path]);
 }

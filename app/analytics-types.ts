@@ -11,6 +11,7 @@ export type AnalyticsTrackPayload = {
   city: CityId;
   device: AnalyticsDevice;
   referrer: string;
+  activeSeconds?: number;
 };
 
 export type AnalyticsBreakdownItem = {
@@ -45,6 +46,8 @@ export type AdminAnalyticsResponse = {
     pageviewsToday: number;
     visitors7d: number;
     pageviews7d: number;
+    averageTimeTodaySeconds: number;
+    averageTime7dSeconds: number;
   };
   trend: AnalyticsTrendDay[];
   breakdowns: {
