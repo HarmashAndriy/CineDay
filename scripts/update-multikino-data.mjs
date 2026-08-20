@@ -154,5 +154,5 @@ if (results.length < Math.ceil(jobs.length * 0.8)) {
   throw new Error(`Only ${results.length}/${jobs.length} Multikino requests succeeded: ${failures.join("; ")}`);
 }
 
-await writeFile(outputPath, `${JSON.stringify({ results, total: jobs.length }, null, 2)}\n`, "utf8");
+await writeFile(outputPath, `${JSON.stringify({ results, total: jobs.length })}\n`, "utf8");
 console.log(`Saved ${results.length}/${jobs.length} Multikino responses`);
