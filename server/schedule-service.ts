@@ -13,6 +13,12 @@ const CINEMA_CITY_API = "https://www.cinema-city.pl/pl/data-api-service/v1/quick
 const CINEMA_CITY_ORIGIN = "https://www.cinema-city.pl";
 const MULTIKINO_API = "https://www.multikino.pl/api/microservice";
 const MULTIKINO_ORIGIN = "https://www.multikino.pl";
+const MULTIKINO_BROWSER_HEADERS = {
+  "Accept-Language": "pl-PL,pl;q=0.9,en;q=0.8",
+  Origin: MULTIKINO_ORIGIN,
+  Referer: `${MULTIKINO_ORIGIN}/`,
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
+};
 const HELIOS_API = "https://api.helios.pl/api/v1";
 const HELIOS_REPERTOIRE_URL = "https://helios.pl/warszawa/kino-helios-blue-city/repertuar";
 const HELIOS_BLUE_CITY_ID = "26";
@@ -843,7 +849,10 @@ async function createAnonymousMultikinoSession() {
   try {
     const response = await fetch(`${MULTIKINO_API}/auth/token`, {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        ...MULTIKINO_BROWSER_HEADERS,
+      },
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`Multikino auth failed with ${response.status}`);
@@ -880,6 +889,7 @@ async function fetchMultikino(
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
+        ...MULTIKINO_BROWSER_HEADERS,
         Cookie: cookie,
       },
     });
