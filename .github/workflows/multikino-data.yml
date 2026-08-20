@@ -1,0 +1,51 @@
+name: Update Multikino repertoire
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: multikino-data
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Collect the official repertoire
+        run: node scripts/update-multikino-data.mjs "$RUNNER_TEMP/multikino.json"
+
+      - name: Publish the snapshot branch
+        shell: bash
+        run: |
+          git config user.name "CineDay data bot"
+          git config user.email "actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch origin data:data
+          else
+            git branch data
+          fi
+          git switch data
+          cp "$RUNNER_TEMP/multikino.json" multikino.json
+          git add multikino.json
+          if git diff --cached --quiet; then
+            echo "Multikino repertoire is unchanged"
+            exit 0
+          fi
+          git commit -m "Update Multikino repertoire"
+          git push origin data

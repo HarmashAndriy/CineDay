@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import type {
   AudienceLanguage,
   CinemaScreening,
@@ -239,7 +238,7 @@ type MultikinoResponse = {
   responseCode?: number;
 };
 
-type MultikinoBridgeResponse = {
+type MultikinoSnapshot = {
   results?: Array<{
     cinemaId: string;
     date: string;
@@ -247,6 +246,8 @@ type MultikinoBridgeResponse = {
   }>;
   total?: number;
 };
+
+const MULTIKINO_SNAPSHOT_URL = "https://raw.githubusercontent.com/HarmashAndriy/CineDay/data/multikino.json";
 
 type HeliosMovie = {
   id: number;
@@ -913,36 +914,28 @@ function multikinoRows(
   );
 }
 
-async function fetchMultikinoViaEdge(
+async function fetchMultikinoSnapshot(
   dates: string[],
   audienceLanguage: AudienceLanguage,
   city: CityId,
 ): Promise<ProviderBatch | null> {
-  const deployUrl = process.env.DEPLOY_PRIME_URL ?? process.env.URL;
-  const token = process.env.CINEDAY_ADMIN_TOKEN;
-  if (!deployUrl || !token || city !== "warsaw") return null;
+  if (city !== "warsaw") return null;
 
-  const body = JSON.stringify({ dates });
-  const timestamp = Date.now().toString();
-  const signature = createHmac("sha256", token).update(`${timestamp}.${body}`).digest("hex");
-  const data = await fetchJson<MultikinoBridgeResponse>(`${deployUrl}/api/internal/multikino`, {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      "X-CineDay-Signature": signature,
-      "X-CineDay-Timestamp": timestamp,
-    },
-    body,
+  const cacheBucket = Math.floor(Date.now() / (5 * 60 * 1000));
+  const data = await fetchJson<MultikinoSnapshot>(`${MULTIKINO_SNAPSHOT_URL}?v=${cacheBucket}`, {
+    headers: { Accept: "application/json" },
   });
   const cinemas = new Map(MULTIKINO_CINEMAS[city].map((cinema) => [cinema.id, cinema]));
-  const results = (data.results ?? []).filter((result) => cinemas.has(result.cinemaId));
+  const requestedDates = new Set(dates);
+  const results = (data.results ?? []).filter((result) =>
+    requestedDates.has(result.date) && cinemas.has(result.cinemaId),
+  );
   const rows = results.flatMap((result) => multikinoRows(result.data, cinemas.get(result.cinemaId)!, audienceLanguage));
   const total = dates.length * MULTIKINO_CINEMAS[city].length;
 
   return {
     rows: await localizeRows(rows, audienceLanguage),
-    status: providerStatus("Multikino", results.length, data.total ?? total),
+    status: providerStatus("Multikino", results.length, total),
   };
 }
 
@@ -952,10 +945,10 @@ async function fetchMultikino(
   city: CityId,
 ): Promise<ProviderBatch> {
   try {
-    const bridged = await fetchMultikinoViaEdge(dates, audienceLanguage, city);
-    if (bridged) return bridged;
+    const snapshot = await fetchMultikinoSnapshot(dates, audienceLanguage, city);
+    if (snapshot) return snapshot;
   } catch (reason) {
-    console.warn("Multikino edge bridge failed", reason instanceof Error ? reason.message : "Unknown error");
+    console.warn("Multikino snapshot failed", reason instanceof Error ? reason.message : "Unknown error");
   }
 
   let cookie: string;
