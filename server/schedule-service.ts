@@ -307,6 +307,7 @@ type RawShowing = {
   provider: "Cinema City" | "Multikino" | "Helios";
   filmId: string;
   title: string;
+  description?: string;
   posterUrl?: string;
   genre: string;
   releaseYear?: number | null;
@@ -333,8 +334,13 @@ type WikidataResponse = {
   }>;
 };
 
+type LocalizedFilmInfo = {
+  title: string | null;
+  description: string | null;
+};
+
 const scheduleCache = new Map<string, CacheEntry>();
-const titleCache = new Map<string, { expiresAt: number; value: string | null }>();
+const titleCache = new Map<string, { expiresAt: number; value: LocalizedFilmInfo }>();
 const heliosMovieCache = new Map<number, { expiresAt: number; value: HeliosMovieDetails | null }>();
 
 export class InvalidScheduleDateError extends Error {}
@@ -692,20 +698,22 @@ function looksLikeFilmDescription(value: string | undefined) {
   return /(?:фільм|film|movie|animated)/i.test(value ?? "");
 }
 
-async function resolveDisplayTitle(row: RawShowing, audienceLanguage: AudienceLanguage) {
+async function resolveDisplayInfo(row: RawShowing, audienceLanguage: AudienceLanguage): Promise<LocalizedFilmInfo> {
   const cleanTitle = normalizeSourceTitle(row.title);
-  if (audienceLanguage === "uk" && containsUkrainianLetters(cleanTitle)) return cleanTitle;
-  if (audienceLanguage === "en" && (row.provider === "Cinema City" || row.provider === "Helios")) return cleanTitle;
-
   const overrides = audienceLanguage === "uk" ? UKRAINIAN_TITLE_OVERRIDES : ENGLISH_TITLE_OVERRIDES;
   const override = overrides[normalizedTitleKey(cleanTitle)];
-  if (override) return override;
+  const trustedSourceTitle = audienceLanguage === "uk" && containsUkrainianLetters(cleanTitle)
+    ? cleanTitle
+    : audienceLanguage === "en" && (row.provider === "Cinema City" || row.provider === "Helios")
+      ? cleanTitle
+      : null;
+  const preferredTitle = override ?? trustedSourceTitle;
 
   const cacheKey = `${audienceLanguage}:${normalizedTitleKey(cleanTitle)}:${row.releaseYear ?? ""}`;
   const cached = titleCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
-  let value: string | null = null;
+  let value: LocalizedFilmInfo = { title: preferredTitle, description: null };
   try {
     const query = new URLSearchParams({
       action: "wbsearchentities",
@@ -730,9 +738,13 @@ async function resolveDisplayTitle(row: RawShowing, audienceLanguage: AudienceLa
     const yearMatch = row.releaseYear
       ? candidates.find((candidate) => candidate.description?.includes(String(row.releaseYear)))
       : undefined;
-    value = yearMatch?.label ?? candidates[0]?.label ?? null;
+    const match = yearMatch ?? candidates[0];
+    value = {
+      title: preferredTitle ?? match?.label ?? null,
+      description: match?.description ?? null,
+    };
   } catch {
-    value = null;
+    value = { title: preferredTitle, description: null };
   }
 
   titleCache.set(cacheKey, { value, expiresAt: Date.now() + TITLE_CACHE_TTL_MS });
@@ -744,13 +756,17 @@ async function localizeRows(rows: RawShowing[], audienceLanguage: AudienceLangua
   for (const row of rows) uniqueFilms.set(`${row.provider}:${row.filmId}`, row);
 
   const titles = new Map<string, string | null>();
+  const descriptions = new Map<string, string | null>();
   await Promise.all([...uniqueFilms.entries()].map(async ([key, row]) => {
-    titles.set(key, await resolveDisplayTitle(row, audienceLanguage));
+    const info = await resolveDisplayInfo(row, audienceLanguage);
+    titles.set(key, info.title);
+    descriptions.set(key, info.description);
   }));
 
   return rows.flatMap((row): RawShowing[] => {
-    const title = titles.get(`${row.provider}:${row.filmId}`);
-    return title ? [{ ...row, title }] : [];
+    const key = `${row.provider}:${row.filmId}`;
+    const title = titles.get(key);
+    return title ? [{ ...row, title, description: descriptions.get(key) ?? undefined }] : [];
   });
 }
 
@@ -1191,6 +1207,7 @@ function buildMovies(rows: RawShowing[], audienceLanguage: AudienceLanguage) {
     if (!movie) {
       movie = {
         id,
+        detailId: movieId(`${row.provider}:${row.filmId}`),
         title: row.title,
         posterEyebrow: row.provider,
         posterTitle: row.title,
@@ -1198,6 +1215,7 @@ function buildMovies(rows: RawShowing[], audienceLanguage: AudienceLanguage) {
         posterUrl: row.posterUrl,
         genre: row.genre,
         runtime: runtimeLabel(row.runtimeMinutes, audienceLanguage),
+        description: row.description,
         screenings: [],
       };
       movies.set(id, movie);
@@ -1205,6 +1223,7 @@ function buildMovies(rows: RawShowing[], audienceLanguage: AudienceLanguage) {
     } else if (row.provider === "Multikino" && row.posterUrl) {
       movie.posterUrl = row.posterUrl;
     }
+    if (!movie.description && row.description) movie.description = row.description;
 
     const screeningKey = `${row.provider}:${row.cinema.id}:${row.languageType}`;
     const movieScreenings = screeningMaps.get(id)!;

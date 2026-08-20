@@ -24,6 +24,7 @@ export type CinemaScreening = {
 
 export type Movie = {
   id: string;
+  detailId: string;
   title: string;
   posterEyebrow: string;
   posterTitle: string;
@@ -31,6 +32,7 @@ export type Movie = {
   posterUrl?: string;
   genre: string;
   runtime: string;
+  description?: string;
   screenings: CinemaScreening[];
 };
 

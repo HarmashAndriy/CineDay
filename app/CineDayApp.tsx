@@ -112,6 +112,61 @@ function PricingNote({ language }: { language: AudienceLanguage }) {
   );
 }
 
+function filmDescription(movie: Movie, language: AudienceLanguage) {
+  if (movie.description) return sentenceCase(movie.description);
+  return text(
+    language,
+    `Офіційний синопсис поки не опублікований у доступних джерелах. «${movie.title}» — ${movie.genre.toLocaleLowerCase("uk-UA")}, тривалість: ${movie.runtime}. Нижче зібрані всі актуальні сеанси українською.`,
+    `An official synopsis has not yet been published in the available sources. “${movie.title}” is listed as ${movie.genre.toLocaleLowerCase("en-GB")}, with a runtime of ${movie.runtime}. All currently available English-language showtimes are collected below.`,
+  );
+}
+
+function setMetaContent(attribute: "name" | "property", key: string, content?: string) {
+  const selector = `meta[${attribute}="${key}"]`;
+  let element = document.head.querySelector<HTMLMetaElement>(selector);
+  if (!content) {
+    element?.remove();
+    return;
+  }
+  if (!element) {
+    element = document.createElement("meta");
+    element.setAttribute(attribute, key);
+    document.head.appendChild(element);
+  }
+  element.content = content;
+}
+
+function MovieArtwork({ movie, language, className = "" }: { movie: Movie; language: AudienceLanguage; className?: string }) {
+  const [posterFailed, setPosterFailed] = useState(false);
+  const hasPoster = Boolean(movie.posterUrl && !posterFailed);
+
+  return (
+    <div
+      className={`poster poster-${movie.posterTone} ${hasPoster ? "poster-has-image" : ""} ${className}`.trim()}
+      {...(!hasPoster ? { role: "img", "aria-label": text(language, `Постер фільму «${movie.title}»`, `Poster for “${movie.title}”`) } : {})}
+    >
+      {hasPoster ? (
+        <>
+          <img className="poster-backdrop" src={movie.posterUrl} alt="" aria-hidden="true" />
+          <img
+            className="poster-image"
+            src={movie.posterUrl}
+            alt={text(language, `Обкладинка фільму «${movie.title}»`, `Cover for “${movie.title}”`)}
+            loading="lazy"
+            decoding="async"
+            onError={() => setPosterFailed(true)}
+          />
+        </>
+      ) : (
+        <>
+          <span className="poster-overline">{movie.posterEyebrow}</span>
+          <strong>{movie.posterTitle}</strong>
+        </>
+      )}
+    </div>
+  );
+}
+
 function movieWord(count: number, language: AudienceLanguage) {
   if (language === "en") return count === 1 ? "film" : "films";
   const lastTwo = count % 100;
@@ -281,9 +336,7 @@ function MovieCard({
   collapsible?: boolean;
   language: AudienceLanguage;
 }) {
-  const [posterFailed, setPosterFailed] = useState(false);
   const [screeningsOpen, setScreeningsOpen] = useState(false);
-  const hasPoster = Boolean(movie.posterUrl && !posterFailed);
   const showtimeCount = movie.screenings.reduce((total, screening) => total + screening.showtimes.length, 0);
   const cinemaCount = new Set(movie.screenings.map((screening) => screening.cinema)).size;
   const providers = [...new Set(movie.screenings.map((screening) => screening.provider))];
@@ -328,34 +381,18 @@ function MovieCard({
 
   return (
     <article className="movie-card" id={movie.id}>
-      <div
-        className={`poster poster-${movie.posterTone} ${hasPoster ? "poster-has-image" : ""}`}
-        {...(!hasPoster ? { role: "img", "aria-label": text(language, `Постер фільму «${movie.title}»`, `Poster for “${movie.title}”`) } : {})}
+      <a
+        className="movie-poster-link"
+        href={`/film/${encodeURIComponent(movie.detailId)}`}
+        aria-label={text(language, `Детальніше про фільм «${movie.title}»`, `More about “${movie.title}”`)}
       >
-        {hasPoster ? (
-          <>
-            <img className="poster-backdrop" src={movie.posterUrl} alt="" aria-hidden="true" />
-            <img
-              className="poster-image"
-              src={movie.posterUrl}
-              alt={text(language, `Обкладинка фільму «${movie.title}»`, `Cover for “${movie.title}”`)}
-              loading="lazy"
-              decoding="async"
-              onError={() => setPosterFailed(true)}
-            />
-          </>
-        ) : (
-          <>
-            <span className="poster-overline">{movie.posterEyebrow}</span>
-            <strong>{movie.posterTitle}</strong>
-          </>
-        )}
-      </div>
+        <MovieArtwork movie={movie} language={language} />
+      </a>
 
       <div className="movie-content">
         <div className="movie-title-row">
           <div>
-            <h3>{movie.title}</h3>
+            <h3><a href={`/film/${encodeURIComponent(movie.detailId)}`}>{movie.title}</a></h3>
             <p>{movie.genre} · {movie.runtime}</p>
           </div>
           <div
@@ -369,6 +406,10 @@ function MovieCard({
             ))}
           </div>
         </div>
+
+        <a className="movie-details-link" href={`/film/${encodeURIComponent(movie.detailId)}`}>
+          {text(language, "Про фільм і всі сеанси", "Film details and all showtimes")} <span aria-hidden="true">→</span>
+        </a>
 
         {collapsible ? (
           <div className={`screenings-disclosure ${screeningsOpen ? "open" : ""}`}>
@@ -864,6 +905,238 @@ function RepertoirePage({
   );
 }
 
+function FilmDetailPage({
+  movieId,
+  language,
+  city,
+  onLanguageChange,
+  onCityChange,
+}: {
+  movieId: string;
+  language: AudienceLanguage;
+  city: CityId;
+  onLanguageChange: (language: AudienceLanguage) => void;
+  onCityChange: (city: CityId) => void;
+}) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const requestKey = `${city}:${language}:${movieId}:${refreshKey}`;
+  const [requestState, setRequestState] = useState<{
+    key: string;
+    schedule: ScheduleResponse | null;
+    error: string | null;
+  }>({ key: "", schedule: null, error: null });
+  const loading = requestState.key !== requestKey;
+  const schedule = loading ? null : requestState.schedule;
+  const error = loading ? null : requestState.error;
+  const movie = schedule?.movies.find((item) => item.detailId === movieId) ?? null;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ language, city });
+    fetch(`/api/repertoire?${query}`, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body = await response.json() as ScheduleResponse | { error?: string };
+        if (!response.ok) {
+          throw new Error(text(language, "Не вдалося завантажити інформацію про фільм.", "The film details could not be loaded."));
+        }
+        return body as ScheduleResponse;
+      })
+      .then((data) => {
+        if (!controller.signal.aborted) setRequestState({ key: requestKey, schedule: data, error: null });
+      })
+      .catch((reason: unknown) => {
+        if (reason instanceof DOMException && reason.name === "AbortError") return;
+        setRequestState({
+          key: requestKey,
+          schedule: null,
+          error: reason instanceof Error ? reason.message : text(language, "Не вдалося завантажити інформацію про фільм.", "The film details could not be loaded."),
+        });
+      });
+
+    return () => controller.abort();
+  }, [city, language, movieId, requestKey]);
+
+  useEffect(() => {
+    if (!movie) return;
+    const description = filmDescription(movie, language);
+    const title = `${movie.title} — ${language === "uk" ? "Кінодень" : "CineDay"}`;
+    document.title = title;
+    setMetaContent("name", "description", description);
+    setMetaContent("property", "og:title", title);
+    setMetaContent("property", "og:description", description);
+    setMetaContent("property", "og:image", movie.posterUrl);
+    setMetaContent("name", "twitter:title", title);
+    setMetaContent("name", "twitter:description", description);
+    setMetaContent("name", "twitter:image", movie.posterUrl);
+    setMetaContent("name", "twitter:card", movie.posterUrl ? "summary_large_image" : "summary");
+  }, [language, movie]);
+
+  const dateGroups = useMemo(() => {
+    if (!movie) return [];
+    const groups = new Map<string, Array<{
+      screening: Movie["screenings"][number];
+      showtimes: Movie["screenings"][number]["showtimes"];
+    }>>();
+
+    for (const screening of movie.screenings) {
+      const byDate = new Map<string, Movie["screenings"][number]["showtimes"]>();
+      for (const showtime of screening.showtimes) {
+        const current = byDate.get(showtime.date) ?? [];
+        current.push(showtime);
+        byDate.set(showtime.date, current);
+      }
+      for (const [date, showtimes] of byDate) {
+        const current = groups.get(date) ?? [];
+        current.push({ screening, showtimes: showtimes.sort((a, b) => a.startsAt.localeCompare(b.startsAt)) });
+        groups.set(date, current);
+      }
+    }
+
+    return [...groups.entries()]
+      .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+      .map(([date, screenings]) => ({ date, screenings }));
+  }, [movie]);
+
+  const shellHeader = (
+    <SiteHeader
+      activePage="repertoire"
+      language={language}
+      city={city}
+      onLanguageChange={onLanguageChange}
+      onCityChange={onCityChange}
+    />
+  );
+
+  if (loading) {
+    return (
+      <main className="site-shell film-detail-page">
+        {shellHeader}
+        <div className="film-back-row"><a href="/repertuar">← {text(language, "До репертуару", "Back to repertoire")}</a></div>
+        <section className="film-detail-loading" aria-live="polite">
+          <Skeleton height={520} borderRadius={0} baseColor="#171714" highlightColor="#24241f" />
+          <div>
+            <Skeleton width="30%" height={13} baseColor="#1d1d19" highlightColor="#2a2a24" />
+            <Skeleton width="86%" height={72} baseColor="#1d1d19" highlightColor="#2a2a24" />
+            <Skeleton count={4} height={13} baseColor="#1d1d19" highlightColor="#2a2a24" />
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  if (error || !movie) {
+    return (
+      <main className="site-shell film-detail-page">
+        {shellHeader}
+        <div className="film-back-row"><a href="/repertuar">← {text(language, "До репертуару", "Back to repertoire")}</a></div>
+        <div className="empty-state error-state" role="alert">
+          <span className="empty-mark" aria-hidden="true">{error ? "↻" : "○"}</span>
+          <h1>{error
+            ? text(language, "Сторінка не завантажилась", "The page did not load")
+            : text(language, "Цього фільму зараз немає в обраному репертуарі", "This film is not currently in the selected repertoire")}</h1>
+          <p>{error ?? text(language, "Спробуй змінити місто чи мову або повернися до повного репертуару.", "Try another city or language, or return to the full repertoire.")}</p>
+          {error
+            ? <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>{text(language, "Спробувати ще раз", "Try again")}</button>
+            : <a className="empty-state-link" href="/repertuar">{text(language, "Відкрити репертуар", "Open repertoire")}</a>}
+        </div>
+      </main>
+    );
+  }
+
+  const providers = [...new Set(movie.screenings.map((screening) => screening.provider))];
+  const showtimeCount = movie.screenings.reduce((total, screening) => total + screening.showtimes.length, 0);
+  const cinemaCount = new Set(movie.screenings.map((screening) => screening.cinema)).size;
+  const prices = movie.screenings
+    .flatMap((screening) => screening.showtimes)
+    .flatMap((showtime) => showtime.priceFrom === undefined ? [] : [showtime.priceFrom]);
+  const lowestPrice = prices.length > 0 ? Math.min(...prices) : undefined;
+  const description = filmDescription(movie, language);
+
+  return (
+    <main className="site-shell film-detail-page">
+      {shellHeader}
+      <div className="film-back-row"><a href="/repertuar">← {text(language, "До репертуару", "Back to repertoire")}</a></div>
+
+      <article className="film-hero">
+        <MovieArtwork movie={movie} language={language} className="film-detail-artwork" />
+        <div className="film-hero-copy">
+          <div className="provider-badges" aria-label={text(language, "Мережі кінотеатрів", "Cinema chains")}>
+            {providers.map((provider) => <span className="provider-badge" data-provider={provider} key={provider}>{provider}</span>)}
+          </div>
+          <p className="section-kicker">{text(language, `Кіно українською у ${cityLocative(city, language)}`, `Films in English in ${cityLocative(city, language)}`)}</p>
+          <h1>{movie.title}</h1>
+          <p className="film-meta">{movie.genre} <span>·</span> {movie.runtime}</p>
+          <div className="film-description-block">
+            <h2>{text(language, "Про фільм", "About the film")}</h2>
+            <p>{description}</p>
+          </div>
+          <dl className="film-facts">
+            <div><dt>{text(language, "Сеанси", "Showtimes")}</dt><dd>{showtimeCount}</dd></div>
+            <div><dt>{text(language, "Кінотеатри", "Cinemas")}</dt><dd>{cinemaCount}</dd></div>
+            <div><dt>{text(language, "Квитки", "Tickets")}</dt><dd>{lowestPrice === undefined ? "—" : priceFromLabel(lowestPrice, language)}</dd></div>
+          </dl>
+        </div>
+      </article>
+
+      <section className="film-showtimes-section" aria-labelledby="film-showtimes-title">
+        <div className="section-heading">
+          <div>
+            <p className="section-kicker">{text(language, "Найближчі 15 днів", "Next 15 days")}</p>
+            <h2 id="film-showtimes-title">{text(language, "Усі сеанси", "All showtimes")}</h2>
+          </div>
+          <span className="movie-count">{showtimeCount} {sessionWord(showtimeCount, language)}</span>
+        </div>
+
+        <div className="film-date-list">
+          {dateGroups.map(({ date, screenings }) => (
+            <section className="film-date-group" key={date}>
+              <header>
+                <p>{shortWeekday(date, language)}</p>
+                <h3>{longDate(fromLocalIso(date), language)}</h3>
+              </header>
+              <div className="film-date-cinemas">
+                {screenings.map(({ screening, showtimes }) => (
+                  <div className="film-cinema-row" key={`${date}-${screening.provider}-${screening.cinema}-${screening.languageType}`}>
+                    <div className="film-cinema-copy">
+                      <span className="provider-badge" data-provider={screening.provider}>{screening.provider}</span>
+                      <h4>{screening.cinema}</h4>
+                      <p>{screening.address}</p>
+                      <span className="language-badge">{languageLabel(screening.languageType, language)}</span>
+                    </div>
+                    <div className="showtimes" aria-label={`${text(language, "Сеанси", "Showtimes at")} ${screening.cinema}`}>
+                      {showtimes.map((showtime) => (
+                        <a
+                          href={showtime.bookingUrl}
+                          key={showtime.sessionId}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`${movie.title}, ${screening.cinema}, ${showtime.time}${showtime.priceFrom !== undefined ? `, ${priceFromLabel(showtime.priceFrom, language)}` : ""}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
+                        >
+                          <span className="showtime-main"><span>{showtime.time}</span></span>
+                          {showtime.priceFrom !== undefined && <span className="showtime-price">{priceFromLabel(showtime.priceFrom, language)}</span>}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      </section>
+
+      <PricingNote language={language} />
+      <footer className="footer">
+        <p><span className="status-dot" aria-hidden="true" />{text(language, "Живий репертуар", "Live repertoire")} · {updatedTime(schedule!.updatedAt, language)}</p>
+        <p>{text(language, "Кожна година відкриває офіційне бронювання саме обраного сеансу.", "Every time button opens the official booking page for that exact showtime.")}</p>
+      </footer>
+    </main>
+  );
+}
+
 export function CineDayApp() {
   const [language, setLanguage] = useState<AudienceLanguage>(readLanguage);
   const [city, setCity] = useState<CityId>(readCity);
@@ -881,6 +1154,19 @@ export function CineDayApp() {
   }, [city]);
 
   if (path === "/admin") return <AdminPage />;
+
+  const filmMatch = path.match(/^\/film\/([^/]+)$/);
+  if (filmMatch) {
+    return (
+      <FilmDetailPage
+        movieId={decodeURIComponent(filmMatch[1])}
+        language={language}
+        city={city}
+        onLanguageChange={setLanguage}
+        onCityChange={setCity}
+      />
+    );
+  }
 
   return path === "/repertuar"
     ? <RepertoirePage language={language} city={city} onLanguageChange={setLanguage} onCityChange={setCity} />
