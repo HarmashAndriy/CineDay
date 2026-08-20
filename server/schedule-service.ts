@@ -75,6 +75,7 @@ const ENGLISH_TITLE_OVERRIDES: Record<string, string> = {
   "koniec ulicy dębowej": "The End of Oak Street",
   "кінець дубової вулиці": "The End of Oak Street",
   "людина-павук: абсолютно новий день": "Spider-Man: Brand New Day",
+  obsesja: "Obsession",
   obsessed: "Obsession",
   "odyseja": "The Odyssey",
   "одіссея": "The Odyssey",
