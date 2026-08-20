@@ -232,10 +232,19 @@ function breakdown(counter: Counter, label: (key: string) => string, limit = 6):
     .map(([key, value]) => ({ key, label: label(key), value }));
 }
 
+function groupedBreakdown(counter: Counter, label: (key: string) => string, limit = 6): AnalyticsBreakdownItem[] {
+  const grouped: Counter = {};
+  for (const [key, value] of Object.entries(counter)) {
+    const group = label(key);
+    grouped[group] = (grouped[group] ?? 0) + value;
+  }
+  return breakdown(grouped, (key) => key, limit);
+}
+
 function pageLabel(key: string) {
   if (key === "/") return "Сеанси";
   if (key === "/repertuar") return "Репертуар";
-  if (key.startsWith("/film/")) return "Сторінка фільму";
+  if (key.startsWith("/film/")) return "Сторінки фільмів";
   return key;
 }
 
@@ -352,7 +361,7 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
       visitors: day.visitors.length,
     })),
     breakdowns: {
-      pages: breakdown(pages, pageLabel),
+      pages: groupedBreakdown(pages, pageLabel),
       languages: breakdown(languages, languageLabel),
       cities: breakdown(cities, cityLabel),
       devices: breakdown(devices, deviceLabel),
@@ -435,7 +444,7 @@ export async function getQuarterlyAnalytics(year: number, quarter: number): Prom
       activeSeconds: day.activeSeconds,
     })),
     breakdowns: {
-      pages: breakdown(pages, pageLabel, unlimited),
+      pages: groupedBreakdown(pages, pageLabel, unlimited),
       languages: breakdown(languages, languageLabel, unlimited),
       cities: breakdown(cities, cityLabel, unlimited),
       devices: breakdown(devices, deviceLabel, unlimited),
