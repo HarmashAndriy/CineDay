@@ -205,9 +205,38 @@ function SiteHeader({
   return (
     <header className="topbar">
       <a className="brand" href="/" aria-label={text(language, "Кінодень — на головну", "CineDay — home")}>
-        <span className="brand-mark" aria-hidden="true">{language === "uk" ? "К" : "C"}</span>
         <span>{language === "uk" ? "Кінодень" : "CineDay"}</span>
       </a>
+      <div className="header-controls">
+        <label className="location-chip">
+          <span className="location-dot" aria-hidden="true" />
+          <span className="sr-only">{text(language, "Місто", "City")}</span>
+          <select
+            value={city}
+            onChange={(event) => onCityChange(event.target.value as CityId)}
+            aria-label={`${text(language, "Місто", "City")}: ${cityName(city, language)}`}
+          >
+            <option value="warsaw">{cityName("warsaw", language)}</option>
+            <option value="krakow">{cityName("krakow", language)}</option>
+          </select>
+          <svg className="location-chevron" aria-hidden="true" viewBox="0 0 12 12">
+            <path d="m2.5 4.5 3.5 3 3.5-3" />
+          </svg>
+        </label>
+        <div className="language-switcher" role="group" aria-label={text(language, "Мова сайту й сеансів", "Site and showtime language")}>
+          {(["uk", "en"] as const).map((value) => (
+            <button
+              className={language === value ? "active" : ""}
+              type="button"
+              aria-pressed={language === value}
+              onClick={() => onLanguageChange(value)}
+              key={value}
+            >
+              {value === "uk" ? "UA" : "EN"}
+            </button>
+          ))}
+        </div>
+      </div>
       <nav className="header-nav" aria-label={text(language, "Основна навігація", "Main navigation")}>
         <a className={activePage === "schedule" ? "active" : ""} href="/" aria-current={activePage === "schedule" ? "page" : undefined}>
           {text(language, "Сеанси", "Showtimes")}
@@ -216,34 +245,6 @@ function SiteHeader({
           {text(language, "Репертуар", "Repertoire")}
         </a>
       </nav>
-      <div className="language-switcher" role="group" aria-label={text(language, "Мова сайту й сеансів", "Site and showtime language")}>
-        {(["uk", "en"] as const).map((value) => (
-          <button
-            className={language === value ? "active" : ""}
-            type="button"
-            aria-pressed={language === value}
-            onClick={() => onLanguageChange(value)}
-            key={value}
-          >
-            {value === "uk" ? "UA" : "EN"}
-          </button>
-        ))}
-      </div>
-      <label className="location-chip">
-        <span className="location-dot" aria-hidden="true" />
-        <span className="sr-only">{text(language, "Місто", "City")}</span>
-        <select
-          value={city}
-          onChange={(event) => onCityChange(event.target.value as CityId)}
-          aria-label={`${text(language, "Місто", "City")}: ${cityName(city, language)}`}
-        >
-          <option value="warsaw">{cityName("warsaw", language)}</option>
-          <option value="krakow">{cityName("krakow", language)}</option>
-        </select>
-        <svg className="location-chevron" aria-hidden="true" viewBox="0 0 12 12">
-          <path d="m2.5 4.5 3.5 3 3.5-3" />
-        </svg>
-      </label>
     </header>
   );
 }
@@ -553,9 +554,9 @@ function SchedulePage({
             `Films in English in ${cityLocative(city, language)}`,
           )}
         </p>
-        <h1>{text(language, "Що дивимось?", "What are we watching?")}</h1>
+        <h1>{text(language, "Що сьогодні українською?", "What's on in English today?")}</h1>
         <p className="intro-copy">
-          {text(language, "Обери фільм, час — і одразу до бронювання конкретного сеансу.", "Pick a film and time, then go straight to booking that exact showtime.")}
+          {text(language, "Живі сеанси міста — від афіші одразу до квитка.", "Live city showtimes — straight from the programme to your ticket.")}
         </p>
       </section>
 
@@ -597,7 +598,7 @@ function SchedulePage({
               aria-controls="calendar-panel"
               onClick={() => setCalendarOpen((open) => !open)}
             >
-              <span aria-hidden="true">🗓</span>
+              <span aria-hidden="true">＋</span>
               {selection === "custom" && <span>{shortDate(selectedDate, language)}</span>}
             </button>
           </nav>
@@ -802,7 +803,7 @@ function RepertoirePage({
 
       <section className="intro" id="top">
         <p className="eyebrow">{text(language, "Весь український репертуар", "All English-language films")}</p>
-        <h1>{text(language, "Усе, що скоро в кіно", "Everything coming to cinemas")}</h1>
+        <h1>{text(language, "Усе кіно. Одна афіша.", "Every film. One programme.")}</h1>
         <p className="intro-copy">
           {text(
             language,
