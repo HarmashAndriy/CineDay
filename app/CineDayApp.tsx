@@ -273,6 +273,9 @@ function SiteHeader({
     { value: "light", icon: "☀", uk: "Світла тема", en: "Light theme" },
     { value: "dark", icon: "☾", uk: "Темна тема", en: "Dark theme" },
   ] as const;
+  const activeTheme = themeOptions.find((option) => option.value === themePreference) ?? themeOptions[0];
+  const nextTheme = themePreference === "system" ? "light" : themePreference === "light" ? "dark" : "system";
+  const nextThemeLabel = themeOptions.find((option) => option.value === nextTheme) ?? themeOptions[0];
 
   return (
     <header className="topbar">
@@ -308,20 +311,20 @@ function SiteHeader({
             </button>
           ))}
         </div>
-        <div className="theme-switcher" role="group" aria-label={text(language, "Тема сайту", "Site theme")}>
-          {themeOptions.map((option) => (
-            <button
-              className={themePreference === option.value ? "active" : ""}
-              type="button"
-              aria-label={language === "uk" ? option.uk : option.en}
-              aria-pressed={themePreference === option.value}
-              title={language === "uk" ? option.uk : option.en}
-              onClick={() => onThemePreferenceChange(option.value)}
-              key={option.value}
-            >
-              <span aria-hidden="true">{option.icon}</span>
-            </button>
-          ))}
+        <div className="theme-switcher">
+          <button
+            className="active"
+            type="button"
+            aria-label={text(
+              language,
+              `${activeTheme.uk}. Перемкнути на: ${nextThemeLabel.uk.toLocaleLowerCase("uk-UA")}`,
+              `${activeTheme.en}. Switch to: ${nextThemeLabel.en.toLocaleLowerCase("en-GB")}`,
+            )}
+            title={language === "uk" ? activeTheme.uk : activeTheme.en}
+            onClick={() => onThemePreferenceChange(nextTheme)}
+          >
+            <span aria-hidden="true">{activeTheme.icon}</span>
+          </button>
         </div>
       </div>
       <nav className="header-nav" aria-label={text(language, "Основна навігація", "Main navigation")}>
