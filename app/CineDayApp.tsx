@@ -554,7 +554,7 @@ function SchedulePage({
             `Films in English in ${cityLocative(city, language)}`,
           )}
         </p>
-        <h1>{text(language, "Що сьогодні українською?", "What's on in English today?")}</h1>
+        <h1>{text(language, "Що дивимось?", "What are we watching?")}</h1>
         <p className="intro-copy">
           {text(language, "Живі сеанси міста — від афіші одразу до квитка.", "Live city showtimes — straight from the programme to your ticket.")}
         </p>
@@ -803,7 +803,7 @@ function RepertoirePage({
 
       <section className="intro" id="top">
         <p className="eyebrow">{text(language, "Весь український репертуар", "All English-language films")}</p>
-        <h1>{text(language, "Усе кіно. Одна афіша.", "Every film. One programme.")}</h1>
+        <h1>{text(language, "Усе, що скоро в кіно", "Everything coming to cinemas")}</h1>
         <p className="intro-copy">
           {text(
             language,
