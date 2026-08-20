@@ -1348,3 +1348,762 @@ body {
     border-top: 1px solid var(--line);
   }
 }
+
+/* Calm pastel-blue edition */
+:root {
+  --ink: #162b45;
+  --muted: #66788c;
+  --background: #edf3f8;
+  --panel: #fbfcfd;
+  --panel-raised: #ffffff;
+  --panel-soft: #dfe9f2;
+  --line: rgba(28, 57, 86, 0.13);
+  --line-strong: rgba(28, 57, 86, 0.23);
+  --blue: #4f789c;
+  --blue-deep: #0b376d;
+  --yellow: #8aa8c4;
+  --black: #12263e;
+  --pastel-blue: #a7bfd7;
+  --pastel-blue-light: #dce7f1;
+  --pastel-blue-pale: #f4f7fa;
+}
+
+html {
+  background: var(--background);
+  color-scheme: light;
+}
+
+body {
+  background:
+    radial-gradient(circle at 88% 4%, rgba(143, 171, 199, 0.24), transparent 27rem),
+    linear-gradient(180deg, #f5f8fb 0, var(--background) 42rem);
+  color: var(--ink);
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.site-shell {
+  width: min(100%, 1180px);
+}
+
+.topbar {
+  padding-top: calc(20px + env(safe-area-inset-top));
+  padding-bottom: 18px;
+  border-bottom-color: var(--line);
+}
+
+.brand {
+  color: var(--blue-deep);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(27px, 4vw, 38px);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  text-transform: none;
+}
+
+.header-controls {
+  gap: 12px;
+}
+
+.header-nav {
+  gap: 4px;
+  margin-top: 17px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.header-nav a {
+  min-height: 35px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.07em;
+}
+
+.header-nav a::after {
+  display: none;
+}
+
+.header-nav a.active {
+  background: var(--blue-deep);
+  color: #fff;
+}
+
+.language-switcher {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.language-switcher button {
+  min-width: 34px;
+  min-height: 32px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.language-switcher button.active {
+  background: var(--pastel-blue-light);
+  color: var(--blue-deep);
+}
+
+.location-chip {
+  min-height: 38px;
+  padding: 0 30px 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.location-chevron {
+  right: 12px;
+}
+
+.location-dot {
+  background: var(--blue);
+  box-shadow: 0 0 0 4px rgba(79, 120, 156, 0.12);
+}
+
+.location-chip option {
+  background: #fff;
+  color: var(--ink);
+}
+
+.intro {
+  min-height: 350px;
+  margin: 28px 0 24px;
+  padding: clamp(48px, 8vw, 84px) clamp(24px, 6vw, 70px);
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid rgba(28, 57, 86, 0.1);
+  border-radius: 38px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 18px 55px rgba(54, 79, 104, 0.07);
+}
+
+.intro::before {
+  z-index: -1;
+  top: 12%;
+  right: -3%;
+  width: clamp(170px, 31vw, 360px);
+  height: 76%;
+  aspect-ratio: auto;
+  border-radius: 42px 0 0 42px;
+  background: var(--pastel-blue);
+  clip-path: none;
+  opacity: 0.92;
+  transform: rotate(-2deg);
+}
+
+.intro::after {
+  z-index: -1;
+  top: auto;
+  right: clamp(34px, 8vw, 104px);
+  bottom: 18%;
+  width: clamp(58px, 9vw, 104px);
+  height: auto;
+  aspect-ratio: 1;
+  border: 13px solid rgba(255, 255, 255, 0.56);
+  border-radius: 50%;
+  background: rgba(67, 104, 137, 0.42);
+  box-shadow: none;
+}
+
+.eyebrow,
+.section-kicker {
+  color: var(--blue);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.intro h1 {
+  max-width: 760px;
+  color: var(--blue-deep);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(46px, 8vw, 88px);
+  font-weight: 500;
+  letter-spacing: -0.055em;
+  line-height: 0.96;
+  text-transform: none;
+}
+
+.intro h1::after {
+  display: none;
+}
+
+.intro-copy {
+  max-width: 430px;
+  margin-top: 22px;
+  color: #5e7287;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.date-control-area {
+  padding: 7px 0 17px;
+  border-bottom: 0;
+}
+
+.date-navigation {
+  align-items: center;
+}
+
+.day-selector {
+  gap: 8px;
+  padding: 4px 0 10px;
+}
+
+.day-button,
+.calendar-button,
+.date-step-button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--muted);
+  box-shadow: 0 4px 14px rgba(54, 79, 104, 0.04);
+}
+
+.day-button {
+  min-height: 44px;
+  padding-inline: 17px;
+  font-size: 11px;
+}
+
+.day-button.active,
+.calendar-button.active {
+  border-color: var(--blue-deep);
+  background: var(--blue-deep);
+  color: #fff;
+}
+
+.date-step-button {
+  width: 42px;
+  height: 42px;
+  margin-top: 0;
+  color: var(--blue-deep);
+}
+
+.date-step-button:disabled {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.42);
+  color: #a7b3bf;
+}
+
+.calendar-panel {
+  border-color: var(--line);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 20px 55px rgba(54, 79, 104, 0.16);
+}
+
+.calendar-panel input {
+  border-color: var(--line);
+  border-radius: 14px;
+  background: var(--pastel-blue-pale);
+  color: var(--ink);
+}
+
+.next-screening {
+  margin: 22px 0 58px;
+  padding: 19px 21px;
+  border: 1px solid rgba(79, 120, 156, 0.16);
+  border-radius: 24px;
+  background: linear-gradient(110deg, rgba(167, 191, 215, 0.48), rgba(255, 255, 255, 0.7));
+  box-shadow: 0 12px 35px rgba(54, 79, 104, 0.07);
+}
+
+.next-icon {
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--blue-deep);
+}
+
+.next-icon::before {
+  position: static;
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid currentColor;
+  background: none;
+  content: "";
+  transform: translateX(1px);
+}
+
+.next-icon::after {
+  display: none;
+}
+
+.next-title {
+  color: var(--blue-deep);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(18px, 2.4vw, 24px);
+  font-weight: 500;
+  text-transform: none;
+}
+
+.next-meta {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.next-time {
+  min-width: 126px;
+  min-height: 64px;
+  border-radius: 18px;
+  background: var(--blue-deep);
+  color: #fff;
+  clip-path: none;
+  box-shadow: 0 8px 22px rgba(11, 55, 109, 0.18);
+}
+
+.next-time-price {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.section-heading {
+  margin-bottom: 22px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--line);
+}
+
+.section-heading h2 {
+  color: var(--blue-deep);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(32px, 5vw, 50px);
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  text-transform: none;
+}
+
+.movie-count {
+  color: var(--blue);
+}
+
+.movie-grid,
+.loading-grid {
+  gap: 24px;
+}
+
+.movie-card {
+  overflow: hidden;
+  border: 1px solid rgba(28, 57, 86, 0.12);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 18px 48px rgba(54, 79, 104, 0.09);
+}
+
+.movie-poster-link {
+  background: #d8e3ed;
+}
+
+.poster-has-image {
+  border-bottom-color: var(--line);
+  background: #d6e1eb;
+}
+
+.movie-content {
+  padding: 26px;
+}
+
+.movie-content::before,
+.movie-content::after {
+  display: none;
+}
+
+.movie-title-row h3 {
+  color: var(--blue-deep);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(23px, 3vw, 31px);
+  font-weight: 500;
+  line-height: 1.08;
+}
+
+.movie-title-row p {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.provider-badge,
+.provider-badge[data-provider="Multikino"],
+.provider-badge[data-provider="Helios"] {
+  padding: 6px 9px;
+  border: 1px solid rgba(79, 120, 156, 0.2);
+  border-radius: 999px;
+  background: var(--pastel-blue-pale);
+  color: var(--blue);
+  font-size: 8px;
+}
+
+.provider-badge[data-provider="Multikino"] {
+  background: #e4ebf3;
+  color: #486987;
+}
+
+.provider-badge[data-provider="Helios"] {
+  background: #eaf0f5;
+  color: #637c92;
+}
+
+.movie-details-link {
+  padding: 9px 13px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--pastel-blue-light);
+  color: var(--blue-deep);
+}
+
+.cinema-list,
+.screenings-disclosure {
+  border-top-color: var(--line);
+}
+
+.screenings-summary {
+  color: var(--ink);
+  font-size: 10px;
+}
+
+.disclosure-chevron {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--pastel-blue-light);
+  color: var(--blue-deep);
+  transform: none;
+}
+
+.disclosure-chevron::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.screenings-disclosure.open .disclosure-chevron {
+  background: var(--blue-deep);
+  color: #fff;
+}
+
+.screenings-disclosure.open .disclosure-chevron::before {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.cinema-row {
+  border-bottom-color: var(--line);
+}
+
+.cinema-name strong,
+.film-cinema-copy h4 {
+  color: var(--blue-deep);
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 500;
+}
+
+.language-badge {
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--pastel-blue-light);
+  color: var(--blue-deep);
+}
+
+.showtimes a {
+  min-height: 64px;
+  border: 0;
+  border-radius: 17px;
+  background: var(--blue-deep);
+  color: #fff;
+  clip-path: none;
+  box-shadow: 0 7px 18px rgba(11, 55, 109, 0.14);
+}
+
+.showtime-day {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.showtime-price {
+  background: rgba(255, 255, 255, 0.17);
+  color: #fff;
+}
+
+.empty-state {
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.empty-mark {
+  border: 0;
+  border-radius: 50%;
+  background: var(--pastel-blue-light);
+  color: var(--blue-deep);
+  transform: none;
+}
+
+.empty-mark + h3,
+.empty-state h1 {
+  color: var(--blue-deep);
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.empty-state button,
+.empty-state-link {
+  border-radius: 999px;
+  background: var(--blue-deep);
+  color: #fff;
+  clip-path: none;
+}
+
+.pricing-note {
+  padding: 15px 17px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--muted);
+}
+
+.pricing-note > span {
+  border-color: var(--blue);
+  color: var(--blue-deep);
+}
+
+.footer {
+  border-top-color: var(--line);
+  color: var(--muted);
+}
+
+.footer p:first-child {
+  color: var(--ink);
+}
+
+.footer .status-dot {
+  background: #6e9c82;
+  box-shadow: 0 0 0 4px rgba(110, 156, 130, 0.12);
+}
+
+.footer .status-dot-warning {
+  background: #af8d5d;
+  box-shadow: 0 0 0 4px rgba(175, 141, 93, 0.12);
+}
+
+.film-back-row {
+  border-bottom-color: var(--line);
+}
+
+.film-back-row a {
+  color: var(--blue-deep);
+}
+
+.film-hero,
+.film-detail-loading {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 18px 55px rgba(54, 79, 104, 0.08);
+}
+
+.film-detail-artwork,
+.film-detail-artwork.poster-has-image {
+  border-right-color: var(--line);
+}
+
+.film-hero-copy h1 {
+  color: var(--blue-deep);
+}
+
+.film-meta span,
+.film-description-block h2,
+.film-date-group > header p {
+  color: var(--blue);
+}
+
+.film-description-block,
+.film-facts,
+.film-facts div,
+.film-date-list,
+.film-date-group,
+.film-date-group > header,
+.film-cinema-row {
+  border-color: var(--line);
+}
+
+.film-description-block p {
+  color: #465d73;
+}
+
+.film-facts {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--pastel-blue-pale);
+}
+
+.film-facts div {
+  padding: 17px 14px;
+}
+
+.film-facts dd,
+.film-date-group > header h3 {
+  color: var(--blue-deep);
+}
+
+.film-date-list {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.film-date-group > header {
+  padding-left: 24px;
+  background: rgba(220, 231, 241, 0.5);
+}
+
+@media (hover: hover) {
+  .header-nav a:hover:not(.active),
+  .language-switcher button:hover:not(.active),
+  .day-button:hover:not(.active),
+  .calendar-button:hover:not(.active),
+  .date-step-button:hover:not(:disabled) {
+    border-color: rgba(79, 120, 156, 0.24);
+    background: rgba(220, 231, 241, 0.72);
+    color: var(--blue-deep);
+  }
+
+  .showtimes a:hover {
+    background: #285a86;
+    color: #fff;
+    transform: translateY(-2px);
+  }
+
+  .showtimes a:hover .showtime-price {
+    background: rgba(255, 255, 255, 0.2);
+    color: #fff;
+  }
+
+  .next-time:hover {
+    box-shadow: 0 10px 26px rgba(11, 55, 109, 0.24);
+    transform: translateY(-2px);
+  }
+
+  .movie-details-link:hover,
+  .film-back-row a:hover {
+    color: #fff;
+    background: var(--blue-deep);
+  }
+}
+
+@media (min-width: 700px) {
+  .movie-grid > .movie-card:first-child .poster {
+    border-right-color: var(--line);
+  }
+}
+
+@media (max-width: 900px) {
+  .film-detail-artwork,
+  .film-detail-artwork.poster-has-image {
+    border-bottom-color: var(--line);
+  }
+}
+
+@media (max-width: 620px) {
+  .intro {
+    min-height: 315px;
+    padding: 45px 24px 42px;
+    border-radius: 28px;
+  }
+
+  .intro::before {
+    right: -23%;
+    width: 60%;
+    height: 72%;
+    opacity: 0.72;
+  }
+
+  .intro::after {
+    right: 22px;
+    bottom: 28px;
+    width: 58px;
+    border-width: 9px;
+  }
+
+  .intro h1 {
+    max-width: 86%;
+    font-size: clamp(42px, 13vw, 58px);
+  }
+
+  .intro-copy {
+    max-width: 76%;
+  }
+}
+
+@media (max-width: 430px) {
+  .topbar {
+    padding-top: calc(17px + env(safe-area-inset-top));
+  }
+
+  .brand {
+    font-size: 28px;
+  }
+
+  .header-controls {
+    gap: 7px;
+  }
+
+  .location-chip {
+    max-width: 104px;
+    padding-left: 10px;
+  }
+
+  .movie-card,
+  .film-hero,
+  .film-date-list {
+    border-radius: 22px;
+  }
+
+  .next-screening {
+    border-radius: 20px;
+  }
+
+  .film-date-group > header {
+    padding-left: 0;
+  }
+}
+
+/* Keep the private analytics dashboard in its original dark palette. */
+.admin-shell,
+.admin-login-shell,
+.admin-loading {
+  --ink: #f0eadc;
+  --muted: #aaa497;
+  --background: #0d0d0b;
+  --panel: #11110f;
+  --panel-raised: #171714;
+  --panel-soft: #1c1c18;
+  --line: rgba(240, 234, 220, 0.2);
+  --line-strong: rgba(240, 234, 220, 0.5);
+  --blue: #8eb2ff;
+  --blue-deep: #142b78;
+  --yellow: #f0cb27;
+  --black: #0d0d0b;
+  color: var(--ink);
+  color-scheme: dark;
+}
+
+body:has(.admin-shell),
+body:has(.admin-login-shell),
+body:has(.admin-loading) {
+  background: #0d0d0b;
+}
