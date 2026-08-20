@@ -266,8 +266,16 @@ a {
   z-index: 5;
 }
 
+.date-navigation {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 7px;
+}
+
 .day-selector {
   display: flex;
+  min-width: 0;
   gap: 7px;
   overflow-x: auto;
   padding: 4px 0 22px;
@@ -276,6 +284,42 @@ a {
 
 .day-selector::-webkit-scrollbar {
   display: none;
+}
+
+.date-step-button {
+  display: grid;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  margin-top: 4px;
+  padding: 0;
+  border: 1px solid rgba(142, 178, 255, 0.28);
+  border-radius: 50%;
+  background: rgba(23, 34, 57, 0.72);
+  color: var(--blue);
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease, transform 150ms ease, opacity 150ms ease;
+}
+
+.date-step-button:disabled {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.012);
+  color: #555960;
+  cursor: not-allowed;
+  opacity: 0.56;
+}
+
+.date-step-chevron {
+  width: 9px;
+  height: 9px;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  transform: rotate(45deg) translate(-1px, 1px);
+}
+
+.date-step-button.previous .date-step-chevron {
+  transform: rotate(-135deg) translate(-1px, 1px);
 }
 
 .day-button,
@@ -1001,6 +1045,13 @@ input:focus-visible,
     border-color: var(--line-strong);
     background: rgba(255, 255, 255, 0.045);
     color: var(--ink);
+  }
+
+  .date-step-button:hover:not(:disabled) {
+    border-color: rgba(142, 178, 255, 0.58);
+    background: var(--blue-deep);
+    color: #bed0ff;
+    transform: translateY(-1px);
   }
 
   .showtimes a:hover {

@@ -461,6 +461,13 @@ function SchedulePage({
     }));
   }
 
+  function stepToDate(nextDate: string) {
+    if (nextDate === minDate) transitionTo("today");
+    else if (nextDate === toLocalIso(tomorrow)) transitionTo("tomorrow");
+    else transitionTo("custom", nextDate);
+    setCalendarOpen(false);
+  }
+
   const selectedDate = selection === "today"
     ? today
     : selection === "tomorrow"
@@ -468,6 +475,13 @@ function SchedulePage({
       : selection === "custom"
         ? fromLocalIso(customDate)
         : weekend.saturday;
+
+  const previousDate = addDays(fromLocalIso(requestedDates[0]), -1);
+  const nextDate = addDays(fromLocalIso(requestedDates[requestedDates.length - 1]), 1);
+  const previousDateValue = toLocalIso(previousDate);
+  const nextDateValue = toLocalIso(nextDate);
+  const canGoPrevious = previousDateValue >= minDate;
+  const canGoNext = nextDateValue <= maxDate;
 
   const visibleMovies = schedule?.movies ?? [];
   const nextScreening = visibleMovies
@@ -518,36 +532,58 @@ function SchedulePage({
       </section>
 
       <section className="date-control-area" aria-label={text(language, "Дата сеансів", "Showtime date")}>
-        <nav className="day-selector" aria-label={text(language, "Оберіть день", "Choose a day")}>
-          {([
-            ["today", text(language, "Сьогодні", "Today")],
-            ["tomorrow", text(language, "Завтра", "Tomorrow")],
-            ["weekend", text(language, "Вихідні", "Weekend")],
-          ] as const).map(([value, label]) => (
-            <button
-              className={`day-button ${selection === value ? "active" : ""}`}
-              type="button"
-              onClick={() => transitionTo(value)}
-              aria-pressed={selection === value}
-              key={value}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="date-navigation">
           <button
-            className={`calendar-button ${selection === "custom" ? "active" : ""}`}
+            className="date-step-button previous"
             type="button"
-            aria-label={selection === "custom"
-              ? text(language, `Обрано ${longDate(selectedDate, language)}. Змінити дату`, `${longDate(selectedDate, language)} selected. Change date`)
-              : text(language, "Обрати іншу дату", "Choose another date")}
-            aria-expanded={calendarOpen}
-            aria-controls="calendar-panel"
-            onClick={() => setCalendarOpen((open) => !open)}
+            disabled={!canGoPrevious}
+            aria-label={text(language, `Попередня дата — ${longDate(previousDate, language)}`, `Previous date — ${longDate(previousDate, language)}`)}
+            onClick={() => stepToDate(previousDateValue)}
           >
-            <span aria-hidden="true">🗓</span>
-            {selection === "custom" && <span>{shortDate(selectedDate, language)}</span>}
+            <span className="date-step-chevron" aria-hidden="true" />
           </button>
-        </nav>
+
+          <nav className="day-selector" aria-label={text(language, "Оберіть день", "Choose a day")}>
+            {([
+              ["today", text(language, "Сьогодні", "Today")],
+              ["tomorrow", text(language, "Завтра", "Tomorrow")],
+              ["weekend", text(language, "Вихідні", "Weekend")],
+            ] as const).map(([value, label]) => (
+              <button
+                className={`day-button ${selection === value ? "active" : ""}`}
+                type="button"
+                onClick={() => transitionTo(value)}
+                aria-pressed={selection === value}
+                key={value}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              className={`calendar-button ${selection === "custom" ? "active" : ""}`}
+              type="button"
+              aria-label={selection === "custom"
+                ? text(language, `Обрано ${longDate(selectedDate, language)}. Змінити дату`, `${longDate(selectedDate, language)} selected. Change date`)
+                : text(language, "Обрати іншу дату", "Choose another date")}
+              aria-expanded={calendarOpen}
+              aria-controls="calendar-panel"
+              onClick={() => setCalendarOpen((open) => !open)}
+            >
+              <span aria-hidden="true">🗓</span>
+              {selection === "custom" && <span>{shortDate(selectedDate, language)}</span>}
+            </button>
+          </nav>
+
+          <button
+            className="date-step-button next"
+            type="button"
+            disabled={!canGoNext}
+            aria-label={text(language, `Наступна дата — ${longDate(nextDate, language)}`, `Next date — ${longDate(nextDate, language)}`)}
+            onClick={() => stepToDate(nextDateValue)}
+          >
+            <span className="date-step-chevron" aria-hidden="true" />
+          </button>
+        </div>
 
         {calendarOpen && (
           <div className="calendar-panel" id="calendar-panel">
