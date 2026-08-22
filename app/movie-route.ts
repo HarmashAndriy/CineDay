@@ -4,9 +4,8 @@ const MOVIE_ID_PATTERN = "movie-[a-z0-9]{1,32}";
 
 export function movieSlug(title: string) {
   return title
-    .normalize("NFKD")
+    .normalize("NFKC")
     .toLocaleLowerCase("uk-UA")
-    .replace(/\p{M}/gu, "")
     .replace(/[’'`]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-+|-+$/g, "")
