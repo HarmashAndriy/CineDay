@@ -62,13 +62,17 @@ export function useAnalytics({
   path,
   language,
   city,
+  pageTitle,
+  enabled = true,
 }: {
   path: string;
   language: AudienceLanguage;
   city: CityId;
+  pageTitle?: string;
+  enabled?: boolean;
 }) {
   useEffect(() => {
-    if (path === "/admin") return;
+    if (!enabled || path === "/admin") return;
 
     const id = visitorId();
     const basePayload = (): Omit<AnalyticsTrackPayload, "event"> => ({
@@ -78,6 +82,7 @@ export function useAnalytics({
       city,
       device: deviceType(),
       referrer: referrerHost(),
+      ...(pageTitle ? { pageTitle } : {}),
     });
 
     sendAnalytics({ event: "pageview", ...basePayload() });
@@ -113,5 +118,5 @@ export function useAnalytics({
       document.removeEventListener("visibilitychange", visibilityChanged);
       window.removeEventListener("pagehide", pageHidden);
     };
-  }, [city, language, path]);
+  }, [city, enabled, language, pageTitle, path]);
 }

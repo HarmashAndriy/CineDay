@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { AdminPage } from "./AdminPage";
 import type { AudienceLanguage, CityId, LanguageType, Movie, ScheduleResponse } from "./schedule-types";
 import { useAnalytics } from "./useAnalytics";
+import { moviePath, parseFilmPath } from "./movie-route";
+import { movieDescription, movieMetadata } from "./movie-metadata";
 
 type Selection = "today" | "tomorrow" | "weekend" | "custom";
 type DatePreference = { selection: Selection; customDate: string };
@@ -119,15 +121,6 @@ function PricingNote({ language }: { language: AudienceLanguage }) {
   );
 }
 
-function filmDescription(movie: Movie, language: AudienceLanguage) {
-  if (movie.description) return sentenceCase(movie.description);
-  return text(
-    language,
-    `Офіційний синопсис поки не опублікований у доступних джерелах. «${movie.title}» — ${movie.genre.toLocaleLowerCase("uk-UA")}, тривалість: ${movie.runtime}. Нижче зібрані всі актуальні сеанси українською.`,
-    `An official synopsis has not yet been published in the available sources. “${movie.title}” is listed as ${movie.genre.toLocaleLowerCase("en-GB")}, with a runtime of ${movie.runtime}. All currently available English-language showtimes are collected below.`,
-  );
-}
-
 function setMetaContent(attribute: "name" | "property", key: string, content?: string) {
   const selector = `meta[${attribute}="${key}"]`;
   let element = document.head.querySelector<HTMLMetaElement>(selector);
@@ -141,6 +134,16 @@ function setMetaContent(attribute: "name" | "property", key: string, content?: s
     document.head.appendChild(element);
   }
   element.content = content;
+}
+
+function setCanonicalLink(href: string) {
+  let element = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!element) {
+    element = document.createElement("link");
+    element.rel = "canonical";
+    document.head.appendChild(element);
+  }
+  element.href = href;
 }
 
 function MovieArtwork({ movie, language, className = "" }: { movie: Movie; language: AudienceLanguage; className?: string }) {
@@ -216,10 +219,14 @@ function languageLabel(type: LanguageType, language: AudienceLanguage) {
 }
 
 function readLanguage(): AudienceLanguage {
+  const routeLanguage = parseFilmPath(window.location.pathname)?.language;
+  if (routeLanguage) return routeLanguage;
   return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "en" ? "en" : "uk";
 }
 
 function readCity(): CityId {
+  const routeCity = parseFilmPath(window.location.pathname)?.city;
+  if (routeCity) return routeCity;
   return window.localStorage.getItem(CITY_STORAGE_KEY) === "krakow" ? "krakow" : "warsaw";
 }
 
@@ -365,16 +372,19 @@ function MovieCard({
   dateMode,
   collapsible = false,
   language,
+  city,
 }: {
   movie: Movie;
   dateMode: ShowtimeDateMode;
   collapsible?: boolean;
   language: AudienceLanguage;
+  city: CityId;
 }) {
   const [screeningsOpen, setScreeningsOpen] = useState(false);
   const showtimeCount = movie.screenings.reduce((total, screening) => total + screening.showtimes.length, 0);
   const cinemaCount = new Set(movie.screenings.map((screening) => screening.cinema)).size;
   const providers = [...new Set(movie.screenings.map((screening) => screening.provider))];
+  const detailPath = moviePath(movie, language, city);
   const cinemaRows = (
     <div className="cinema-list">
       {movie.screenings.map((screening) => (
@@ -418,7 +428,7 @@ function MovieCard({
     <article className="movie-card" id={movie.id}>
       <a
         className="movie-poster-link"
-        href={`/film/${encodeURIComponent(movie.detailId)}`}
+        href={detailPath}
         aria-label={text(language, `Детальніше про фільм «${movie.title}»`, `More about “${movie.title}”`)}
       >
         <MovieArtwork movie={movie} language={language} />
@@ -427,7 +437,7 @@ function MovieCard({
       <div className="movie-content">
         <div className="movie-title-row">
           <div>
-            <h3><a href={`/film/${encodeURIComponent(movie.detailId)}`}>{movie.title}</a></h3>
+            <h3><a href={detailPath}>{movie.title}</a></h3>
             <p>{movie.genre} · {movie.runtime}</p>
           </div>
           <div
@@ -442,7 +452,7 @@ function MovieCard({
           </div>
         </div>
 
-        <a className="movie-details-link" href={`/film/${encodeURIComponent(movie.detailId)}`}>
+        <a className="movie-details-link" href={detailPath}>
           {text(language, "Про фільм і всі сеанси", "Film details and all showtimes")} <span aria-hidden="true">→</span>
         </a>
 
@@ -774,6 +784,7 @@ function SchedulePage({
                 dateMode={selection === "weekend" ? "weekday" : "none"}
                 collapsible={language === "en"}
                 language={language}
+                city={city}
                 key={movie.id}
               />
             ))}
@@ -923,7 +934,7 @@ function RepertoirePage({
           </div>
         ) : movies.length > 0 ? (
           <div className="movie-grid">
-            {movies.map((movie) => <MovieCard movie={movie} dateMode="date" language={language} collapsible key={movie.id} />)}
+            {movies.map((movie) => <MovieCard movie={movie} dateMode="date" language={language} city={city} collapsible key={movie.id} />)}
           </div>
         ) : (
           <div className="empty-state" role="status">
@@ -980,6 +991,15 @@ function FilmDetailPage({
   const schedule = loading ? null : requestState.schedule;
   const error = loading ? null : requestState.error;
   const movie = schedule?.movies.find((item) => item.detailId === movieId) ?? null;
+  const canonicalPath = movie ? moviePath(movie, language, city) : window.location.pathname;
+
+  useAnalytics({
+    path: canonicalPath,
+    language,
+    city,
+    pageTitle: movie?.title,
+    enabled: Boolean(movie),
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1012,18 +1032,25 @@ function FilmDetailPage({
 
   useEffect(() => {
     if (!movie) return;
-    const description = filmDescription(movie, language);
-    const title = `${movie.title} — ${language === "uk" ? "Кінодень" : "CineDay"}`;
+    const metadata = movieMetadata(movie, language, city);
+    const canonicalUrl = `${window.location.origin}${metadata.path}`;
+    const { description, title } = metadata;
     document.title = title;
     setMetaContent("name", "description", description);
+    setMetaContent("property", "og:type", "video.movie");
     setMetaContent("property", "og:title", title);
     setMetaContent("property", "og:description", description);
     setMetaContent("property", "og:image", movie.posterUrl);
+    setMetaContent("property", "og:url", canonicalUrl);
     setMetaContent("name", "twitter:title", title);
     setMetaContent("name", "twitter:description", description);
     setMetaContent("name", "twitter:image", movie.posterUrl);
     setMetaContent("name", "twitter:card", movie.posterUrl ? "summary_large_image" : "summary");
-  }, [language, movie]);
+    setCanonicalLink(canonicalUrl);
+    if (window.location.pathname !== metadata.path) {
+      window.history.replaceState(null, "", `${metadata.path}${window.location.search}${window.location.hash}`);
+    }
+  }, [city, language, movie]);
 
   const dateGroups = useMemo(() => {
     if (!movie) return [];
@@ -1106,7 +1133,7 @@ function FilmDetailPage({
     .flatMap((screening) => screening.showtimes)
     .flatMap((showtime) => showtime.priceFrom === undefined ? [] : [showtime.priceFrom]);
   const lowestPrice = prices.length > 0 ? Math.min(...prices) : undefined;
-  const description = filmDescription(movie, language);
+  const description = movieDescription(movie, language);
 
   return (
     <main className="site-shell film-detail-page">
@@ -1195,8 +1222,9 @@ export function CineDayApp() {
   const [city, setCity] = useState<CityId>(readCity);
   const [themePreference, setThemePreference] = useState<ThemePreference>(readThemePreference);
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  const filmRoute = useMemo(() => parseFilmPath(path), [path]);
 
-  useAnalytics({ path, language, city });
+  useAnalytics({ path, language, city, enabled: !filmRoute && path !== "/admin" });
 
   useEffect(() => {
     window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
@@ -1206,6 +1234,33 @@ export function CineDayApp() {
   useEffect(() => {
     window.localStorage.setItem(CITY_STORAGE_KEY, city);
   }, [city]);
+
+  useEffect(() => {
+    if (path === "/admin" || filmRoute) return;
+    const isRepertoire = path === "/repertuar";
+    const title = language === "uk"
+      ? `${isRepertoire ? "Репертуар українською" : "Кіно українською сьогодні"} у ${cityLocative(city, language)} — Кінодень`
+      : `${isRepertoire ? "English-language cinema repertoire" : "English-language cinema today"} in ${cityName(city, language)} — CineDay`;
+    const description = language === "uk"
+      ? `Актуальні фільми та сеанси українською у кінотеатрах ${cityLocative(city, language)} з переходом до офіційного бронювання.`
+      : `Current English-language films and showtimes in ${cityName(city, language)}, with direct links to official booking.`;
+    const canonicalPath = isRepertoire ? "/repertuar" : "/";
+    const canonicalUrl = `${window.location.origin}${canonicalPath}`;
+    const socialImage = `${window.location.origin}/og-pastel.png`;
+    document.title = title;
+    setMetaContent("name", "description", description);
+    setMetaContent("property", "og:type", "website");
+    setMetaContent("property", "og:locale", language === "uk" ? "uk_UA" : "en_GB");
+    setMetaContent("property", "og:title", title);
+    setMetaContent("property", "og:description", description);
+    setMetaContent("property", "og:url", canonicalUrl);
+    setMetaContent("property", "og:image", socialImage);
+    setMetaContent("name", "twitter:title", title);
+    setMetaContent("name", "twitter:description", description);
+    setMetaContent("name", "twitter:image", socialImage);
+    setMetaContent("name", "twitter:card", "summary_large_image");
+    setCanonicalLink(canonicalUrl);
+  }, [city, filmRoute, language, path]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1228,11 +1283,10 @@ export function CineDayApp() {
 
   if (path === "/admin") return <AdminPage />;
 
-  const filmMatch = path.match(/^\/film\/([^/]+)$/);
-  if (filmMatch) {
+  if (filmRoute) {
     return (
       <FilmDetailPage
-        movieId={decodeURIComponent(filmMatch[1])}
+        movieId={filmRoute.movieId}
         language={language}
         city={city}
         themePreference={themePreference}

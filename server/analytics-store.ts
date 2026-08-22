@@ -9,6 +9,7 @@ import type {
   QuarterlyAnalyticsReport,
 } from "../app/analytics-types";
 import type { AudienceLanguage, CityId } from "../app/schedule-types";
+import { isTrackablePath, parseFilmPath } from "../app/movie-route.ts";
 
 const ANALYTICS_STORE = "cineday-analytics";
 const LIVE_STORE = "cineday-live";
@@ -29,6 +30,7 @@ type DailyAnalytics = {
   sessionDetails: Record<string, StoredSession>;
   visitors: string[];
   pages: Counter;
+  pageTitles: Record<string, string>;
   languages: Counter;
   cities: Counter;
   devices: Counter;
@@ -120,6 +122,7 @@ function emptyDay(date: string): DailyAnalytics {
     sessionDetails: {},
     visitors: [],
     pages: {},
+    pageTitles: {},
     languages: {},
     cities: {},
     devices: {},
@@ -159,6 +162,13 @@ async function updateDailyAnalytics(
       if (visitors.size < MAX_DAILY_VISITORS) visitors.add(hashedVisitor);
       next.visitors = [...visitors];
       increment(next.pages, payload.path);
+      if (payload.pageTitle && parseFilmPath(payload.path)) {
+        const pageTitles = next.pageTitles ?? {};
+        if (pageTitles[payload.path] || Object.keys(pageTitles).length < MAX_COUNTER_KEYS) {
+          pageTitles[payload.path] = payload.pageTitle;
+        }
+        next.pageTitles = pageTitles;
+      }
       increment(next.languages, payload.language);
       increment(next.cities, payload.city);
       increment(next.devices, payload.device);
@@ -195,6 +205,7 @@ async function updateLiveSession(payload: AnalyticsTrackPayload, hashedVisitor: 
     city: payload.city,
     device: payload.device,
     referrer: isNewSession ? payload.referrer : previous.referrer,
+    pageTitle: payload.pageTitle ?? (isNewSession ? undefined : previous.pageTitle),
     pageviews: (isNewSession ? 0 : previous.pageviews ?? 0) + (payload.event === "pageview" ? 1 : 0),
     sessionStartedAt: isNewSession ? now.toISOString() : previous.sessionStartedAt ?? previous.firstSeen,
     activeSeconds: (isNewSession ? 0 : previous.activeSeconds ?? 0) + (payload.activeSeconds ?? 0),
@@ -241,10 +252,10 @@ function groupedBreakdown(counter: Counter, label: (key: string) => string, limi
   return breakdown(grouped, (key) => key, limit);
 }
 
-function pageLabel(key: string) {
+function pageLabel(key: string, pageTitles: Record<string, string>) {
   if (key === "/") return "Сеанси";
   if (key === "/repertuar") return "Репертуар";
-  if (key.startsWith("/film/")) return "Сторінки фільмів";
+  if (parseFilmPath(key)) return pageTitles[key] ?? "Інші сторінки фільмів";
   return key;
 }
 
@@ -285,6 +296,7 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
   }));
 
   const pages: Counter = {};
+  const pageTitles: Record<string, string> = {};
   const languages: Counter = {};
   const cities: Counter = {};
   const devices: Counter = {};
@@ -293,6 +305,7 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
   for (const day of daily) {
     day.visitors.forEach((visitor) => allVisitors.add(visitor));
     mergeCounter(pages, day.pages);
+    Object.assign(pageTitles, day.pageTitles ?? {});
     mergeCounter(languages, day.languages);
     mergeCounter(cities, day.cities);
     mergeCounter(devices, day.devices);
@@ -361,7 +374,7 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
       visitors: day.visitors.length,
     })),
     breakdowns: {
-      pages: groupedBreakdown(pages, pageLabel),
+      pages: groupedBreakdown(pages, (key) => pageLabel(key, pageTitles)),
       languages: breakdown(languages, languageLabel),
       cities: breakdown(cities, cityLabel),
       devices: breakdown(devices, deviceLabel),
@@ -392,6 +405,7 @@ export async function getQuarterlyAnalytics(year: number, quarter: number): Prom
   }
 
   const pages: Counter = {};
+  const pageTitles: Record<string, string> = {};
   const languages: Counter = {};
   const cities: Counter = {};
   const devices: Counter = {};
@@ -403,6 +417,7 @@ export async function getQuarterlyAnalytics(year: number, quarter: number): Prom
   for (const day of daily) {
     day.visitors.forEach((visitor) => visitors.add(visitor));
     mergeCounter(pages, day.pages);
+    Object.assign(pageTitles, day.pageTitles ?? {});
     mergeCounter(languages, day.languages);
     mergeCounter(cities, day.cities);
     mergeCounter(devices, day.devices);
@@ -444,7 +459,7 @@ export async function getQuarterlyAnalytics(year: number, quarter: number): Prom
       activeSeconds: day.activeSeconds,
     })),
     breakdowns: {
-      pages: groupedBreakdown(pages, pageLabel, unlimited),
+      pages: groupedBreakdown(pages, (key) => pageLabel(key, pageTitles), unlimited),
       languages: breakdown(languages, languageLabel, unlimited),
       cities: breakdown(cities, cityLabel, unlimited),
       devices: breakdown(devices, deviceLabel, unlimited),
@@ -488,11 +503,7 @@ export function parseAnalyticsPayload(value: unknown): AnalyticsTrackPayload | n
   const payload = value as Partial<AnalyticsTrackPayload>;
   const visitorIsValid = typeof payload.visitorId === "string"
     && /^[a-z0-9-]{16,80}$/i.test(payload.visitorId);
-  const path = typeof payload.path === "string" && (
-    payload.path === "/"
-    || payload.path === "/repertuar"
-    || /^\/film\/movie-[a-z0-9]{1,32}$/i.test(payload.path)
-  ) ? payload.path : null;
+  const path = typeof payload.path === "string" && isTrackablePath(payload.path) ? payload.path : null;
   const referrer = typeof payload.referrer === "string"
     && /^(direct|internal|[a-z0-9.-]{1,120})$/i.test(payload.referrer)
     ? payload.referrer.toLowerCase()
@@ -503,6 +514,16 @@ export function parseAnalyticsPayload(value: unknown): AnalyticsTrackPayload | n
     && payload.activeSeconds <= 30
     ? Math.round(payload.activeSeconds)
     : 0;
+  const pageTitle = typeof payload.pageTitle === "string"
+    ? [...payload.pageTitle.normalize("NFKC")]
+        .filter((character) => {
+          const code = character.codePointAt(0) ?? 0;
+          return code >= 32 && code !== 127;
+        })
+        .join("")
+        .trim()
+        .slice(0, 160)
+    : "";
 
   if (
     (payload.event !== "pageview" && payload.event !== "heartbeat")
@@ -521,6 +542,7 @@ export function parseAnalyticsPayload(value: unknown): AnalyticsTrackPayload | n
     city: payload.city,
     device: payload.device,
     referrer,
+    ...(pageTitle ? { pageTitle } : {}),
     activeSeconds,
   };
 }

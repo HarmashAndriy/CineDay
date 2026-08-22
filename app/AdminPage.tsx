@@ -64,8 +64,8 @@ function timeAgo(value: string) {
   return `${Math.floor(seconds / 60)} хв тому`;
 }
 
-function pathLabel(path: string) {
-  if (path.startsWith("/film/")) return "Сторінка фільму";
+function pathLabel(path: string, pageTitle?: string) {
+  if (path.includes("/film/")) return pageTitle ?? "Сторінка фільму";
   return path === "/repertuar" ? "Репертуар" : "Сеанси";
 }
 
@@ -409,7 +409,7 @@ export function AdminPage() {
               <div className="admin-console-row" key={session.id}>
                 <span className="admin-console-time">{timeAgo(session.lastSeen)}</span>
                 <div>
-                  <strong>{cityLabel(session.city)} · {pathLabel(session.path)}</strong>
+                  <strong>{cityLabel(session.city)} · {pathLabel(session.path, session.pageTitle)}</strong>
                   <small>{session.language.toUpperCase()} · {deviceLabel(session.device)} · {referrerLabel(session.referrer)}</small>
                 </div>
                 <span className="admin-session-id">#{session.id.slice(0, 4)}</span>

@@ -11,6 +11,7 @@ export type AnalyticsTrackPayload = {
   city: CityId;
   device: AnalyticsDevice;
   referrer: string;
+  pageTitle?: string;
   activeSeconds?: number;
 };
 
@@ -35,6 +36,7 @@ export type AnalyticsLiveSession = {
   city: CityId;
   device: AnalyticsDevice;
   referrer: string;
+  pageTitle?: string;
 };
 
 export type QuarterlyAnalyticsDay = {
