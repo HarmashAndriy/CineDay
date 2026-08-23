@@ -39,6 +39,19 @@ export type AnalyticsLiveSession = {
   pageTitle?: string;
 };
 
+export type AnalyticsRecentVisit = {
+  id: string;
+  startedAt: string;
+  lastSeen: string;
+  pageviews: number;
+  path?: string;
+  language?: AudienceLanguage;
+  city?: CityId;
+  device?: AnalyticsDevice;
+  referrer?: string;
+  pageTitle?: string;
+};
+
 export type QuarterlyAnalyticsDay = {
   date: string;
   visitors: number;
@@ -98,6 +111,8 @@ export type AdminAnalyticsResponse = {
     cities: AnalyticsBreakdownItem[];
     devices: AnalyticsBreakdownItem[];
     referrers: AnalyticsBreakdownItem[];
+    hours: AnalyticsBreakdownItem[];
   };
   live: AnalyticsLiveSession[];
+  recentVisits: AnalyticsRecentVisit[];
 };

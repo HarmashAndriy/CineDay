@@ -1886,6 +1886,131 @@ input:focus-visible,
   font-size: 9px;
 }
 
+.admin-arrivals-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(360px, 0.8fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.admin-hours-panel,
+.admin-recent-visits {
+  min-height: 330px;
+  padding: 23px;
+}
+
+.admin-hours-peak,
+.admin-recent-timezone {
+  color: #74777d;
+  font-size: 9px;
+}
+
+.admin-hours-peak strong {
+  margin-left: 4px;
+  color: var(--blue);
+}
+
+.admin-hour-chart {
+  display: grid;
+  height: 235px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: clamp(4px, 1vw, 11px);
+  align-items: end;
+  padding-top: 30px;
+}
+
+.admin-hour-bucket {
+  display: grid;
+  grid-template-rows: 18px minmax(0, 1fr) auto;
+  height: 100%;
+  gap: 7px;
+  text-align: center;
+}
+
+.admin-hour-bucket > strong {
+  align-self: end;
+  min-height: 12px;
+  color: #dfe6f4;
+  font-size: 9px;
+}
+
+.admin-hour-track {
+  display: flex;
+  min-height: 0;
+  align-items: end;
+  justify-content: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-hour-track span {
+  width: min(20px, 72%);
+  min-height: 2px;
+  border-radius: 5px 5px 1px 1px;
+  background: linear-gradient(180deg, #b9ccff, var(--blue));
+  transition: height 350ms ease;
+}
+
+.admin-hour-bucket small {
+  color: #74777d;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8px;
+}
+
+.admin-recent-list {
+  max-height: 245px;
+  margin-top: 20px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #2c3038 transparent;
+}
+
+.admin-recent-row {
+  display: flex;
+  min-height: 55px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-recent-row > div {
+  min-width: 0;
+}
+
+.admin-recent-row strong,
+.admin-recent-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-recent-row strong {
+  color: #dfe6f4;
+  font-size: 11px;
+}
+
+.admin-recent-row small {
+  margin-top: 4px;
+  color: #7f8289;
+  font-size: 8px;
+}
+
+.admin-recent-row > span {
+  flex: 0 0 auto;
+  color: #74777d;
+  font-size: 8px;
+}
+
+.admin-recent-empty {
+  display: grid;
+  min-height: 190px;
+  place-content: center;
+  color: #65686f;
+  font-size: 10px;
+  text-align: center;
+}
+
 .admin-breakdown-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1971,6 +2096,10 @@ input:focus-visible,
     grid-template-columns: 1fr;
   }
 
+  .admin-arrivals-grid {
+    grid-template-columns: 1fr;
+  }
+
   .admin-live-console {
     min-height: 300px;
   }
@@ -2030,7 +2159,9 @@ input:focus-visible,
   }
 
   .admin-trend-panel,
-  .admin-live-console {
+  .admin-live-console,
+  .admin-hours-panel,
+  .admin-recent-visits {
     min-height: 0;
     padding: 18px;
   }
@@ -2042,6 +2173,11 @@ input:focus-visible,
 
   .admin-chart-legend {
     display: none;
+  }
+
+  .admin-hour-chart {
+    height: 220px;
+    gap: 4px;
   }
 
   .admin-breakdown-grid {

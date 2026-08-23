@@ -3,6 +3,7 @@ import type {
   AdminAnalyticsResponse,
   AnalyticsBreakdownItem,
   AnalyticsLiveSession,
+  AnalyticsRecentVisit,
 } from "./analytics-types";
 
 const ADMIN_TOKEN_KEY = "cineday:admin-session:v1";
@@ -57,6 +58,16 @@ function formatTime(value: string) {
   }).format(new Date(value));
 }
 
+function formatVisitDate(value: string) {
+  return new Intl.DateTimeFormat("uk-UA", {
+    timeZone: "Europe/Warsaw",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value)).replace(" р.", "");
+}
+
 function timeAgo(value: string) {
   const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1_000));
   if (seconds < 10) return "щойно";
@@ -83,6 +94,14 @@ function referrerLabel(referrer: string) {
   if (referrer === "direct") return "прямий перехід";
   if (referrer === "internal") return "всередині сайту";
   return referrer;
+}
+
+function recentVisitDetails(visit: AnalyticsRecentVisit) {
+  const details: string[] = [];
+  if (visit.city) details.push(cityLabel(visit.city));
+  if (visit.path) details.push(pathLabel(visit.path, visit.pageTitle));
+  if (visit.device) details.push(deviceLabel(visit.device));
+  return details.join(" · ");
 }
 
 function BreakdownCard({ title, items }: { title: string; items: AnalyticsBreakdownItem[] }) {
@@ -222,6 +241,30 @@ export function AdminPage() {
   const maximumTrend = useMemo(
     () => Math.max(...(data?.trend.map((day) => day.pageviews) ?? [1]), 1),
     [data],
+  );
+
+  const arrivalBuckets = useMemo(() => {
+    const hours = data?.breakdowns.hours ?? [];
+    return Array.from({ length: 12 }, (_, index) => {
+      const startHour = index * 2;
+      return {
+        key: String(startHour),
+        label: `${String(startHour).padStart(2, "0")}–${String(startHour + 2).padStart(2, "0")}`,
+        value: (hours[startHour]?.value ?? 0) + (hours[startHour + 1]?.value ?? 0),
+      };
+    });
+  }, [data]);
+
+  const maximumArrivals = useMemo(
+    () => Math.max(...arrivalBuckets.map((bucket) => bucket.value), 1),
+    [arrivalBuckets],
+  );
+
+  const busiestArrivalBucket = useMemo(
+    () => arrivalBuckets.reduce((busiest, bucket) => (
+      bucket.value > busiest.value ? bucket : busiest
+    ), arrivalBuckets[0] ?? { key: "0", label: "00–02", value: 0 }),
+    [arrivalBuckets],
   );
 
   function login(password: string) {
@@ -419,6 +462,61 @@ export function AdminPage() {
                 <span aria-hidden="true">○</span>
                 <p>Зараз ніхто не переглядає сайт</p>
                 <small>Нові відвідувачі з’являться тут автоматично.</small>
+              </div>
+            )}
+          </div>
+        </section>
+      </section>
+
+      <section className="admin-arrivals-grid">
+        <section className="admin-panel admin-hours-panel">
+          <div className="admin-panel-heading">
+            <div>
+              <p className="section-kicker">ОСТАННІ 7 ДНІВ · ЧАС ВАРШАВИ</p>
+              <h2>Коли заходять</h2>
+            </div>
+            {busiestArrivalBucket.value > 0 && (
+              <span className="admin-hours-peak">
+                Найчастіше <strong>{busiestArrivalBucket.label}</strong>
+              </span>
+            )}
+          </div>
+          <div className="admin-hour-chart" aria-label="Кількість входів за двогодинними проміжками">
+            {arrivalBuckets.map((bucket) => (
+              <div className="admin-hour-bucket" key={bucket.key} title={`${bucket.label}: ${bucket.value} входів`}>
+                <strong>{bucket.value || ""}</strong>
+                <div className="admin-hour-track" aria-hidden="true">
+                  <span style={{ height: `${bucket.value ? Math.max(8, bucket.value / maximumArrivals * 100) : 2}%` }} />
+                </div>
+                <small>{bucket.label.slice(0, 2)}</small>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="admin-panel admin-recent-visits">
+          <div className="admin-panel-heading">
+            <div>
+              <p className="section-kicker">ОСТАННІ СЕСІЇ</p>
+              <h2>Останні входи</h2>
+            </div>
+            <span className="admin-recent-timezone">Europe/Warsaw</span>
+          </div>
+          <div className="admin-recent-list">
+            {(data.recentVisits ?? []).length > 0 ? data.recentVisits.slice(0, 10).map((visit) => {
+              const details = recentVisitDetails(visit);
+              return (
+                <div className="admin-recent-row" key={visit.id}>
+                  <div>
+                    <strong>{formatVisitDate(visit.startedAt)}</strong>
+                    <small>{details || "Деталі з’являтимуться для нових входів"}</small>
+                  </div>
+                  <span>{formatNumber(visit.pageviews)} перегл.</span>
+                </div>
+              );
+            }) : (
+              <div className="admin-recent-empty">
+                <p>Входів за останні 7 днів ще немає.</p>
               </div>
             )}
           </div>

@@ -5,6 +5,7 @@ import type {
   AnalyticsBreakdownItem,
   AnalyticsDevice,
   AnalyticsLiveSession,
+  AnalyticsRecentVisit,
   AnalyticsTrackPayload,
   QuarterlyAnalyticsReport,
 } from "../app/analytics-types";
@@ -43,6 +44,12 @@ type StoredLiveSession = AnalyticsLiveSession & {
   pageviews: number;
   sessionStartedAt: string;
   activeSeconds: number;
+  entryPath?: string;
+  entryLanguage?: AudienceLanguage;
+  entryCity?: CityId;
+  entryDevice?: AnalyticsDevice;
+  entryReferrer?: string;
+  entryPageTitle?: string;
 };
 
 type StoredSession = {
@@ -51,6 +58,12 @@ type StoredSession = {
   lastSeen: string;
   activeSeconds: number;
   pageviews: number;
+  path?: string;
+  language?: AudienceLanguage;
+  city?: CityId;
+  device?: AnalyticsDevice;
+  referrer?: string;
+  pageTitle?: string;
 };
 
 function store(name: string) {
@@ -209,6 +222,14 @@ async function updateLiveSession(payload: AnalyticsTrackPayload, hashedVisitor: 
     pageviews: (isNewSession ? 0 : previous.pageviews ?? 0) + (payload.event === "pageview" ? 1 : 0),
     sessionStartedAt: isNewSession ? now.toISOString() : previous.sessionStartedAt ?? previous.firstSeen,
     activeSeconds: (isNewSession ? 0 : previous.activeSeconds ?? 0) + (payload.activeSeconds ?? 0),
+    entryPath: isNewSession ? payload.path : previous.entryPath ?? previous.path,
+    entryLanguage: isNewSession ? payload.language : previous.entryLanguage ?? previous.language,
+    entryCity: isNewSession ? payload.city : previous.entryCity ?? previous.city,
+    entryDevice: isNewSession ? payload.device : previous.entryDevice ?? previous.device,
+    entryReferrer: isNewSession ? payload.referrer : previous.entryReferrer ?? previous.referrer,
+    entryPageTitle: isNewSession
+      ? payload.pageTitle
+      : previous.entryPageTitle ?? previous.pageTitle,
   };
   const storedSession: StoredSession = {
     id: sessionId(hashedVisitor, record.sessionStartedAt),
@@ -216,6 +237,12 @@ async function updateLiveSession(payload: AnalyticsTrackPayload, hashedVisitor: 
     lastSeen: record.lastSeen,
     activeSeconds: record.activeSeconds,
     pageviews: record.pageviews,
+    path: record.entryPath,
+    language: record.entryLanguage,
+    city: record.entryCity,
+    device: record.entryDevice,
+    referrer: record.entryReferrer,
+    pageTitle: record.entryPageTitle,
   };
   await live.setJSON(hashedVisitor, record);
   return { isNewSession, session: storedSession };
@@ -321,6 +348,28 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
   }
   const storedSessions = [...sessionsById.values()];
   const todaySessions = storedSessions.filter((session) => dateParts(new Date(session.startedAt)).date === today);
+  const entryHours = Array.from({ length: 24 }, () => 0);
+  for (const session of storedSessions) {
+    const { hour } = dateParts(new Date(session.startedAt));
+    if (Number.isInteger(hour) && hour >= 0 && hour < entryHours.length) {
+      entryHours[hour] += 1;
+    }
+  }
+  const recentVisits: AnalyticsRecentVisit[] = [...storedSessions]
+    .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
+    .slice(0, 20)
+    .map((session) => ({
+      id: session.id,
+      startedAt: session.startedAt,
+      lastSeen: session.lastSeen,
+      pageviews: session.pageviews,
+      path: session.path,
+      language: session.language,
+      city: session.city,
+      device: session.device,
+      referrer: session.referrer,
+      pageTitle: session.pageTitle,
+    }));
 
   const liveStore = store(LIVE_STORE);
   const liveEntries = await liveStore.list();
@@ -379,8 +428,14 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
       cities: breakdown(cities, cityLabel),
       devices: breakdown(devices, deviceLabel),
       referrers: breakdown(referrers, referrerLabel),
+      hours: entryHours.map((value, hour) => ({
+        key: String(hour),
+        label: `${String(hour).padStart(2, "0")}:00`,
+        value,
+      })),
     },
     live: active,
+    recentVisits,
   };
 }
 
