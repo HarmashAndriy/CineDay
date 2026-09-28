@@ -249,17 +249,32 @@ function MoreView({ dark, setDark, preferences, hasSchedule, openImport, openPan
 }
 
 function SettingsPanelModal({ panel, preferences, notificationPermission, requestNotificationPermission, sendTestNotification, close, save }: { panel: Exclude<SettingsPanel, null>; preferences: Preferences; notificationPermission: DeviceNotificationState; requestNotificationPermission: () => Promise<void>; sendTestNotification: () => void; close: () => void; save: (next: Preferences) => void }) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const [draft, setDraft] = useState(preferences);
   const [locationStatus, setLocationStatus] = useState("");
   const locationSecure = window.isSecureContext;
   const routeOrigin = preferences.homeLat != null && preferences.homeLon != null ? `${preferences.homeLat},${preferences.homeLon}` : preferences.home;
   const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(routeOrigin)}&destination=${encodeURIComponent(preferences.universityLocation)}&travelmode=transit&dir_action=navigate`;
   function useCurrentLocation() {
-    if (!locationSecure) { setLocationStatus("Phone location is blocked on this temporary HTTP link. Enter coordinates below, or use this button after the app is hosted on HTTPS."); return; }
-    if (!navigator.geolocation) { setLocationStatus("Location is not available on this device."); return; }
-    setLocationStatus("Finding your location…");
-    navigator.geolocation.getCurrentPosition(position => { setDraft(current => ({...current, home: "Current location", homeLat: position.coords.latitude, homeLon: position.coords.longitude})); setLocationStatus("Current location saved for weather and routes."); }, () => setLocationStatus("Location permission was not granted. Your typed home location will be used instead."), {enableHighAccuracy:true, timeout:10000});
+    if (!locationSecure) { setLocationStatus(t("Current location requires a secure connection.")); return; }
+    if (!navigator.geolocation) { setLocationStatus(t("Location is not available on this device.")); return; }
+    setLocationStatus(t("Finding your address…"));
+    navigator.geolocation.getCurrentPosition(async position => {
+      const { latitude, longitude } = position.coords;
+      let address = t("My current location");
+      try {
+        const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1&accept-language=${language}`);
+        if (response.ok) {
+          const result = await response.json() as { display_name?: string; address?: Record<string, string> };
+          const details = result.address || {};
+          const street = [details.road || details.pedestrian || details.residential, details.house_number].filter(Boolean).join(" ");
+          const city = details.city || details.town || details.village || details.municipality;
+          address = [street, [details.postcode, city].filter(Boolean).join(" ")].filter(Boolean).join(", ") || result.display_name || address;
+        }
+      } catch { /* Coordinates still provide accurate routes and weather. */ }
+      setDraft(current => ({...current, home: address, homeLat: latitude, homeLon: longitude}));
+      setLocationStatus(t("Home location updated."));
+    }, () => setLocationStatus(t("Location permission was not granted. You can enter your address instead.")), {enableHighAccuracy:true, timeout:10000});
   }
   const content = {
     class: { kicker: "CLASS DETAILS", title: "Project Management", body: <div className="detail-list"><div><span>Topic</span><strong>Risk Management</strong></div><div><span>Professor</span><strong>Prof. Kowalski</strong></div><div><span>Room</span><strong>214 · Main Building</strong></div><div><span>Time</span><strong>10:00–11:30</strong></div></div> },
@@ -268,10 +283,10 @@ function SettingsPanelModal({ panel, preferences, notificationPermission, reques
   } as const;
   if (panel === "class" || panel === "route" || panel === "project") { const item = content[panel]; return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><section className="add-modal detail-modal"><div className="modal-heading"><div><p className="section-label">{item.kicker}</p><h2>{item.title}</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div>{item.body}<button className="primary-button" onClick={close}>Done</button></section></div>; }
   function submit(event: FormEvent) { event.preventDefault(); save(draft); close(); }
-  const titles = { profile: ["PROFILE", "About you"], locations: ["TRAVEL", "Home & university"], transport: ["PUBLIC TRANSPORT", "Your transport pass"], notifications: ["REMINDERS", "Notifications"] } as const;
-  return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><form className="add-modal settings-modal" onSubmit={submit}><div className="modal-heading"><div><p className="section-label">{titles[panel][0]}</p><h2>{titles[panel][1]}</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div>
+  const titles = { profile: ["Profile", "About you"], locations: ["Travel", "Home & university"], transport: ["Public transport", "Your transport pass"], notifications: ["Reminders", "Notifications"] } as const;
+  return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><form className="add-modal settings-modal" onSubmit={submit}><div className="modal-heading"><div><p className="section-label">{t(titles[panel][0]).toUpperCase()}</p><h2>{t(titles[panel][1])}</h2></div><button type="button" onClick={close} aria-label={t("Close")}>×</button></div>
     {panel === "profile" && <><label>Name<input value={draft.name} onChange={event => setDraft({...draft, name: event.target.value})}/></label><label>Programme and year<input value={draft.programme} onChange={event => setDraft({...draft, programme: event.target.value})}/></label></>}
-    {panel === "locations" && <><label>Home location<input value={draft.home} onChange={event => setDraft({...draft, home: event.target.value})}/></label><button className="location-button" type="button" onClick={useCurrentLocation}><Icon name="pin" size={16}/> {locationSecure ? "Use current location" : "Current location requires HTTPS"}</button>{locationStatus && <p className="location-status">{locationStatus}</p>}<div className="form-grid coordinate-grid"><label>Latitude<input type="number" step="any" value={draft.homeLat ?? ""} onChange={event => setDraft({...draft, homeLat: event.target.value ? Number(event.target.value) : undefined})}/></label><label>Longitude<input type="number" step="any" value={draft.homeLon ?? ""} onChange={event => setDraft({...draft, homeLon: event.target.value ? Number(event.target.value) : undefined})}/></label></div><label>University location<input value={draft.universityLocation} onChange={event => setDraft({...draft, universityLocation: event.target.value})}/></label><p className="modal-copy settings-help">Used for local weather, live transit directions, leave times and gap planning.</p></>}
+    {panel === "locations" && <div className="location-settings"><label>{t("Home location")}<input value={draft.home} onChange={event => setDraft({...draft, home:event.target.value, homeLat:undefined, homeLon:undefined})}/></label><button className="location-button" type="button" onClick={useCurrentLocation}><Icon name="pin" size={16}/> {t(locationSecure ? "Use current location" : "Current location requires HTTPS")}</button>{locationStatus && <p className="location-status">{locationStatus}</p>}<label>{t("University location")}<input value={draft.universityLocation} onChange={event => setDraft({...draft, universityLocation:event.target.value})}/></label><p className="modal-copy settings-help">{t("Used for local weather, live transit directions, leave times and gap planning.")}</p></div>}
     {panel === "transport" && <><label>Activation date<input type="date" value={draft.passStart} onChange={event => setDraft({...draft, passStart: event.target.value})}/></label><div className="form-grid"><label>Duration<select value={draft.passDays} onChange={event => setDraft({...draft, passDays: event.target.value})}><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></label><label>Price (zł)<input type="number" min="0" value={draft.passPrice} onChange={event => setDraft({...draft, passPrice: event.target.value})}/></label></div>{draft.passStart && <p className="pass-result">Renewal due <strong>{new Date(new Date(draft.passStart).getTime() + Number(draft.passDays) * 86400000).toLocaleDateString("en-GB", {day:"numeric", month:"long", year:"numeric"})}</strong></p>}</>}
     {panel === "notifications" && <><div className={`notification-permission-card ${notificationPermission}`}><span><Icon name="settings" size={19}/></span><div><strong>{t(notificationPermission === "granted" ? "Device alerts are enabled" : notificationPermission === "denied" ? "Device alerts are blocked" : notificationPermission === "unsupported" ? "Device alerts are unavailable" : "Enable device alerts")}</strong><small>{t(notificationPermission === "granted" ? "Campus can show reminders on this device while the app is active." : notificationPermission === "denied" ? "Allow notifications for Campus in your browser or phone settings." : notificationPermission === "unsupported" ? "You will still see reminders inside Campus." : "Allow Campus to show deadline, leave-time and tomorrow reminders.")}</small></div>{notificationPermission === "default" && <button type="button" onClick={requestNotificationPermission}>{t("Enable")}</button>}{notificationPermission === "granted" && <button type="button" onClick={sendTestNotification}>{t("Test")}</button>}</div><div className="notification-options">{[["leaveAlerts","Leave-time alerts","Know when to head out"],["deadlineAlerts","Deadline reminders","One day and two hours before"],["tomorrowOverview","Tomorrow overview","Every evening at 20:00"]].map(([key,title,copy]) => <button type="button" key={key} onClick={() => setDraft({...draft, [key]: !draft[key as keyof Preferences]})}><span><strong>{t(title)}</strong><small>{t(copy)}</small></span><i className={`switch ${draft[key as keyof Preferences] ? "on" : ""}`}><b/></i></button>)}</div><p className="notification-footnote">{t("Missed reminders appear the next time you open Campus. Fully closed background alerts will be added with server push.")}</p></>}
     <button className="primary-button" type="submit">{t("Save changes")}</button>
@@ -406,7 +421,7 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
     fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,precipitation,weather_code&timezone=auto`, {signal: controller.signal}).then(response => response.ok ? response.json() : Promise.reject(new Error("Weather unavailable"))).then(data => setWeather({temperature:data.current.temperature_2m, precipitation:data.current.precipitation, code:data.current.weather_code, location:preferences.home})).catch(error => { if (error.name !== "AbortError") setWeather(null); });
     return () => controller.abort();
   }, [preferences.home, preferences.homeLat, preferences.homeLon]);
-  useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; localStorage.setItem(accountKey("theme"), dark ? "dark" : "light"); }, [dark]);
+  useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute("content", dark ? "#11121d" : "#f4f5f9"); localStorage.setItem(accountKey("theme"), dark ? "dark" : "light"); }, [dark]);
   useEffect(() => {
     if (!cloudReady || !preferences.onboardingComplete) return;
     const seenKey = `campus:${userId}:reminders-seen`;

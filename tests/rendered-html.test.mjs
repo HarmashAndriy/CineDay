@@ -9,7 +9,7 @@ test("builds a Netlify-ready Campus PWA", async () => {
   assert.match(html, /<title>Campus/);
   assert.match(html, /rel="icon"[^>]*href="\/favicon.svg"/);
   assert.match(html, /rel="manifest"[^>]*href="\/manifest.webmanifest"/);
-  assert.match(html, /name="theme-color" content="#6554e8"/);
+  assert.match(html, /name="theme-color" content="#f4f5f9"/);
   assert.doesNotMatch(html, /%SITE_URL%|codex-preview|Your site is taking shape/);
 
   await access(new URL("../dist/icon-192.png", import.meta.url));
