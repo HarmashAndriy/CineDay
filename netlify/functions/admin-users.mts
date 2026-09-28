@@ -5,7 +5,7 @@ import { isAdminConfigured, isAdminTokenValid } from "../../server/analytics-sto
 const headers = { "Content-Type":"application/json; charset=utf-8", "Cache-Control":"no-store, private" };
 
 export default async function adminUsers(request: Request) {
-  if (request.method !== "GET") return new Response(JSON.stringify({error:"Method not allowed"}),{status:405,headers:{...headers,Allow:"GET"}});
+  if (request.method !== "GET" && request.method !== "DELETE") return new Response(JSON.stringify({error:"Method not allowed"}),{status:405,headers:{...headers,Allow:"GET, DELETE"}});
   if (!isAdminConfigured()) return new Response(JSON.stringify({error:"The admin password has not been configured yet."}),{status:503,headers});
   if (!isAdminTokenValid(request.headers.get("authorization"))) return new Response(JSON.stringify({error:"Incorrect admin password."}),{status:401,headers});
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -13,6 +13,18 @@ export default async function adminUsers(request: Request) {
   if (!url || !serviceKey) return new Response(JSON.stringify({error:"Add SUPABASE_SECRET_KEY in Netlify to enable the user list."}),{status:503,headers});
   try {
     const supabase = createClient(url,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
+    if (request.method === "DELETE") {
+      const body = await request.json().catch(() => null) as {userId?:unknown;email?:unknown} | null;
+      const userId = typeof body?.userId === "string" ? body.userId.trim() : "";
+      const confirmationEmail = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId) || !confirmationEmail) return new Response(JSON.stringify({error:"A valid user and confirmation email are required."}),{status:400,headers});
+      const {data:target,error:lookupError} = await supabase.auth.admin.getUserById(userId);
+      if (lookupError || !target.user) return new Response(JSON.stringify({error:"That user no longer exists."}),{status:404,headers});
+      if ((target.user.email || "").toLowerCase() !== confirmationEmail) return new Response(JSON.stringify({error:"The confirmation email does not match this user."}),{status:400,headers});
+      const {error:deleteError} = await supabase.auth.admin.deleteUser(userId);
+      if (deleteError) throw deleteError;
+      return new Response(JSON.stringify({deleted:true,userId,email:target.user.email || confirmationEmail}),{status:200,headers});
+    }
     const [{data:authData,error:authError},{data:states,error:statesError}] = await Promise.all([supabase.auth.admin.listUsers({page:1,perPage:200}),supabase.from("user_app_state").select("user_id,preferences,schedule,added,tasks,updated_at")]);
     if (authError) throw authError; if (statesError) throw statesError;
     const stateByUser = new Map((states || []).map(state => [state.user_id,state]));
