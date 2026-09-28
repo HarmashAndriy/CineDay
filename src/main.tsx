@@ -19,3 +19,19 @@ async function start() {
 }
 
 start();
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", async () => {
+    try {
+      const registration = await navigator.serviceWorker.register("/service-worker.js");
+      const ready = await navigator.serviceWorker.ready;
+      const urls = performance.getEntriesByType("resource")
+        .map(entry => entry.name)
+        .filter(url => url.startsWith(window.location.origin));
+      ready.active?.postMessage({type:"CACHE_URLS", urls});
+      registration.update();
+    } catch (error) {
+      console.warn("Offline support could not be enabled.", error);
+    }
+  });
+}
