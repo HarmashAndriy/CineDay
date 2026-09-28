@@ -115,7 +115,7 @@ function parseIcsCalendar(source: string): ScheduleItem[] {
     const [prefix, ...nameParts] = rawSummary.split(" - ");
     const title = (nameParts.length ? nameParts.join(" - ") : prefix).split("; SPEC.:")[0].trim();
     const description = read("DESCRIPTION");
-    const room = description.match(/Room:\s*([^·]+)/i)?.[1]?.trim() || "Room TBA";
+    const room = description.match(/(?:Room|Classroom|Sala):\s*([^·]+)/i)?.[1]?.trim() || "Room TBA";
     const university = description.split("·").map(part => part.trim()).find(part => /university|academy|college|polytechnic|school/i.test(part) && !/^https?:/i.test(part));
     return { id: `${start.date}-${start.time}-${index}`, date: start.date, start: start.time, end: end.time, title, type: nameParts.length ? prefix : "Class", room, location: read("LOCATION"), university };
   }).filter(item => item.date && item.title).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`));
