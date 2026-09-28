@@ -1,4 +1,4 @@
-const CACHE_NAME = "campus-assistant-v10";
+const CACHE_NAME = "campus-assistant-v11";
 const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", event => {
