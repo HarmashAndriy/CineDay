@@ -7,7 +7,7 @@ type Itinerary = { duration?: number; startTime?: string; endTime?: string };
 const TRANSITOUS = "https://api.transitous.org";
 const USER_AGENT = "Campus/1.0 (+https://campus-assistant-vistula.netlify.app)";
 const responseHeaders = { "Content-Type":"application/json; charset=utf-8", "Cache-Control":"private, max-age=600" };
-const geocodeCache = new Map<string, {expires:number; value:Coordinate}>();
+const geocodeCache = new Map<string, {expires:number; value:Coordinate[]}>();
 const routeCache = new Map<string, {expires:number; value:{minutes:number}}>();
 
 function validText(value: unknown): value is string { return typeof value === "string" && value.trim().length >= 3 && value.length <= 300; }
@@ -18,31 +18,49 @@ async function transitousFetch(url: URL) {
   return fetch(url, {headers:{"User-Agent":USER_AGENT,"Referer":"https://campus-assistant-vistula.netlify.app/","Accept":"application/json"},signal:AbortSignal.timeout(12000)});
 }
 
-async function resolvePlace(value: string): Promise<Coordinate> {
+async function resolvePlaces(value: string): Promise<Coordinate[]> {
   const coordinate = value.trim().match(/^(-?\d{1,2}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)$/);
   if (coordinate) {
     const lat = Number(coordinate[1]); const lon = Number(coordinate[2]);
-    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return {lat,lon};
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return [{lat,lon}];
   }
   const key = value.trim().toLocaleLowerCase("en");
   const cached = geocodeCache.get(key);
   if (cached && cached.expires > Date.now()) return cached.value;
   const url = new URL("/api/v1/geocode",TRANSITOUS);
-  url.searchParams.set("text",value.trim()); url.searchParams.set("language","en,pl"); url.searchParams.set("numResults","1");
+  url.searchParams.set("text",value.trim()); url.searchParams.set("language","en,pl"); url.searchParams.set("numResults","10");
   const response = await transitousFetch(url);
   const matches = await response.json().catch(() => []) as Array<{lat?:number;lon?:number}>;
-  const first = matches[0];
-  if (!response.ok || !Number.isFinite(first?.lat) || !Number.isFinite(first?.lon)) throw new Error("Address not found");
-  const resolved = {lat:first.lat!,lon:first.lon!};
+  const resolved = matches.filter(match => Number.isFinite(match.lat) && Number.isFinite(match.lon)).map(match => ({lat:match.lat!,lon:match.lon!}));
+  if (!response.ok || !resolved.length) throw new Error("Address not found");
   trimCache(geocodeCache); geocodeCache.set(key,{expires:Date.now()+86400000,value:resolved});
   return resolved;
+}
+
+function distanceKm(a: Coordinate, b: Coordinate) {
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const lat = radians(b.lat-a.lat); const lon = radians(b.lon-a.lon);
+  const value = Math.sin(lat/2) ** 2 + Math.cos(radians(a.lat)) * Math.cos(radians(b.lat)) * Math.sin(lon/2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(value),Math.sqrt(1-value));
+}
+
+function closestPlausiblePair(origins: Coordinate[], destinations: Coordinate[]) {
+  let best = {origin:origins[0],destination:destinations[0],score:Number.POSITIVE_INFINITY};
+  origins.forEach((origin,originIndex) => destinations.forEach((destination,destinationIndex) => {
+    // Preserve the geocoder's ranking, but reject an obviously distant false match
+    // when two highly ranked candidates are in the same city.
+    const score = distanceKm(origin,destination) + (originIndex+destinationIndex) * 3;
+    if (score < best.score) best = {origin,destination,score};
+  }));
+  return best;
 }
 
 async function computeLeg(leg: TravelLeg) {
   const id = typeof leg.id === "string" ? leg.id.slice(0,200) : "route";
   if (!validText(leg.origin) || !validText(leg.destination) || !validTime(leg.departureTime) || !validTime(leg.arrivalTime) || (leg.departureTime && leg.arrivalTime)) return {id,error:"Invalid route request"};
   try {
-    const [origin,destination] = await Promise.all([resolvePlace(leg.origin),resolvePlace(leg.destination)]);
+    const [origins,destinations] = await Promise.all([resolvePlaces(leg.origin),resolvePlaces(leg.destination)]);
+    const {origin,destination} = closestPlausiblePair(origins,destinations);
     const time = String(leg.departureTime || leg.arrivalTime || new Date().toISOString());
     const arriveBy = Boolean(leg.arrivalTime);
     const key = `${origin.lat},${origin.lon}|${destination.lat},${destination.lon}|${time}|${arriveBy}`;
@@ -59,7 +77,6 @@ async function computeLeg(leg: TravelLeg) {
     url.searchParams.set("searchWindow","900");
     url.searchParams.set("maxDirectTime","1");
     url.searchParams.set("detailedLegs","false");
-    url.searchParams.set("realtimeMode","REALTIME");
     url.searchParams.set("language","en,pl");
     url.searchParams.set("timeout","10");
     const response = await transitousFetch(url);
@@ -80,7 +97,10 @@ export default async function travelTime(request: Request) {
   try {
     const body = await request.json() as {legs?:TravelLeg[]};
     if (!Array.isArray(body.legs) || body.legs.length < 1 || body.legs.length > 12) return new Response(JSON.stringify({error:"Send between 1 and 12 route legs."}),{status:400,headers:responseHeaders});
-    const routes = await Promise.all(body.legs.map(computeLeg));
+    // Transitous is community-operated. Run these few route lookups in sequence
+    // so a single schedule view does not burst several expensive searches at it.
+    const routes = [];
+    for (const leg of body.legs) routes.push(await computeLeg(leg));
     return new Response(JSON.stringify({routes}),{status:200,headers:responseHeaders});
   } catch { return new Response(JSON.stringify({error:"The route could not be calculated."}),{status:400,headers:responseHeaders}); }
 }

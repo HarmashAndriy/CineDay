@@ -65,7 +65,7 @@ function deadlineMeta(date: string, time = "23:59") {
   return { label: `${days} days left`, detail: exact, tone: days <= 3 ? "amber" as const : "blue" as const, sortAt: due.getTime() };
 }
 
-type GapTravel = { toHome?: number; toUniversity?: number; source?: "transitous" | "estimate"; loading?: boolean; error?: boolean };
+type GapTravel = { toHome?: number; toUniversity?: number; toHomeSource?: "transitous" | "estimate"; toUniversitySource?: "transitous" | "estimate"; loading?: boolean; error?: boolean };
 
 function isOnlineClass(item: ScheduleItem) {
   return /online|teams|platon/i.test(`${item.room} ${item.location}`);
@@ -76,13 +76,14 @@ function BreakAdvice({ previous, next, travel }: { previous: ScheduleItem; next:
   const previousOnline = isOnlineClass(previous);
   const nextOnline = isOnlineClass(next);
   if (previousOnline && nextOnline) return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>No commute needed</span></div><div><b>Stay at home</b><small>Your next class is online too</small></div></div>;
+  if (!previousOnline && !nextOnline && gap < MINIMUM_USEFUL_HOME_TIME) return <div className="schedule-gap stay-campus"><div><strong>{formatMinutes(gap)} break</strong><span>Too short for an hour at home</span></div><div><b>Not worth going home</b><small>Even before travel time is added</small></div></div>;
   if (travel?.loading) return <div className="schedule-gap calculating-route"><div><strong>{formatMinutes(gap)} break</strong><span>Calculating live transit…</span></div></div>;
   if (!travel || travel.error || (!travel.toHome && !previousOnline) || (!travel.toUniversity && !nextOnline)) return <div className="schedule-gap stay-campus"><div><strong>{formatMinutes(gap)} break</strong><span>Live route unavailable</span></div><div><b>Check the route first</b><small>No recommendation without travel times</small></div></div>;
-  const routeLabel = travel.source === "estimate" ? "your saved estimate" : "Transitous timetable";
-  if (previousOnline) { const duration = travel.toUniversity!; const leaveAt = timeInMinutes(next.start)-duration; return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>You are already at home</span></div><div><b>Leave at {String(Math.floor(leaveAt/60)).padStart(2,"0")}:{String((leaveAt+1440)%60).padStart(2,"0")}</b><small>{formatMinutes(duration)} · {routeLabel}</small></div></div>; }
-  if (nextOnline) return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>{formatMinutes(travel.toHome!)} to home</span></div><div><b>Go home for your online class</b><small>About {formatMinutes(Math.max(0,gap-travel.toHome!))} at home</small></div></div>;
+  const sourceLabel = (source?: "transitous" | "estimate") => source === "estimate" ? "saved estimate" : "Transitous";
+  if (previousOnline) { const duration = travel.toUniversity!; const leaveAt = timeInMinutes(next.start)-duration; return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>You are already at home</span></div><div><b>Leave at {String(Math.floor(leaveAt/60)).padStart(2,"0")}:{String((leaveAt+1440)%60).padStart(2,"0")}</b><small>{formatMinutes(duration)} · {sourceLabel(travel.toUniversitySource)}</small></div></div>; }
+  if (nextOnline) return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>{formatMinutes(travel.toHome!)} to home</span></div><div><b>Go home for your online class</b><small>About {formatMinutes(Math.max(0,gap-travel.toHome!))} at home · {sourceLabel(travel.toHomeSource)}</small></div></div>;
   const assessment = assessHomeBreak(gap, travel.toHome!, travel.toUniversity!, MINIMUM_USEFUL_HOME_TIME);
-  return <div className={`schedule-gap ${assessment.worthGoingHome ? "worth-home" : "stay-campus"}`}><div><strong>{formatMinutes(gap)} break</strong><span>{formatMinutes(assessment.roundTripMinutes)} round trip</span></div><div><b>{assessment.worthGoingHome ? "Worth going home" : "Not worth going home"}</b><small>{assessment.homeMinutes ? `${formatMinutes(assessment.homeMinutes)} at home · ${routeLabel}` : `Stay near campus · ${routeLabel}`}</small></div></div>;
+  return <div className={`schedule-gap ${assessment.worthGoingHome ? "worth-home" : "stay-campus"}`}><div><strong>{formatMinutes(gap)} break</strong><span>{formatMinutes(travel.toHome!)} home + {formatMinutes(travel.toUniversity!)} back</span></div><div><b>{assessment.worthGoingHome ? "Worth going home" : "Not worth going home"}</b><small>{assessment.homeMinutes ? `${formatMinutes(assessment.homeMinutes)} at home` : "Stay near campus"} · {sourceLabel(travel.toHomeSource)} / {sourceLabel(travel.toUniversitySource)}</small></div></div>;
 }
 
 function parseIcsDate(value: string) {
@@ -234,6 +235,8 @@ function ScheduleView({ schedule, openImport, preferences, openItem }: { schedul
     const legs = dayItems.slice(1).flatMap((item, index) => {
       const previous = dayItems[index];
       const key = gapKeys[index];
+      const gap = Math.max(0,timeInMinutes(item.start)-timeInMinutes(previous.end));
+      if (!isOnlineClass(previous) && !isOnlineClass(item) && gap < MINIMUM_USEFUL_HOME_TIME) return [];
       return [
         ...(!isOnlineClass(previous) ? [{id:`${key}:home`, origin:preferences.universityLocation, destination:preferences.home, departureTime:scheduleTime(previous.date, previous.end)}] : []),
         ...(!isOnlineClass(item) ? [{id:`${key}:university`, origin:preferences.home, destination:preferences.universityLocation, arrivalTime:scheduleTime(item.date, item.start)}] : []),
@@ -259,7 +262,7 @@ function ScheduleView({ schedule, openImport, preferences, openItem }: { schedul
         const next = dayItems[gapKeys.indexOf(key) + 1];
         const needsHome = !isOnlineClass(previous);
         const needsUniversity = !isOnlineClass(next);
-        return [key, {toHome:home?.minutes, toUniversity:university?.minutes, source:home?.source === "estimate" || university?.source === "estimate" ? "estimate" : "transitous", error:(needsHome && !home?.minutes) || (needsUniversity && !university?.minutes)}];
+        return [key, {toHome:home?.minutes, toUniversity:university?.minutes, toHomeSource:home?.source, toUniversitySource:university?.source, error:(needsHome && !home?.minutes) || (needsUniversity && !university?.minutes)}];
       })));
     }).catch(error => { if (error.name !== "AbortError") setGapTravel(Object.fromEntries(gapKeys.map(key => [key, {error:true}]))); });
     return () => controller.abort();
