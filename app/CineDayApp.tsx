@@ -7,6 +7,7 @@ import { supabase } from "./supabase";
 import { Language, LanguageProvider, useI18n } from "./i18n";
 import { CampusReminder, collectDueReminders } from "./reminders";
 import { AdminPage } from "./AdminPage";
+import { assessHomeBreak, fetchTravelTimes } from "./travel-time";
 
 type View = "today" | "schedule" | "deadlines" | "more";
 type AddMode = "choose" | "deadline" | "class" | "exam" | "pickup" | null;
@@ -22,8 +23,7 @@ const initialTasks: Task[] = [];
 const sampleTaskTitles = new Set(["Submit risk register", "Read chapters 4–5", "Prepare research outline"]);
 const sampleAddedTitles = new Set(["Review seminar notes"]);
 const COMMUTE_MINUTES = 45;
-const ROUND_TRIP_MINUTES = COMMUTE_MINUTES * 2;
-const MINIMUM_USEFUL_HOME_TIME = 45;
+const MINIMUM_USEFUL_HOME_TIME = 60;
 
 function localIso(date: Date) {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -40,6 +40,10 @@ function formatMinutes(value: number) {
   const hours = Math.floor(value / 60);
   const minutes = value % 60;
   return `${hours ? `${hours}h ` : ""}${minutes ? `${minutes}m` : ""}`.trim();
+}
+
+function scheduleTime(date: string, time: string) {
+  return new Date(`${date}T${time}:00`).toISOString();
 }
 
 function formatDeadline(date: string, time?: string) {
@@ -61,16 +65,23 @@ function deadlineMeta(date: string, time = "23:59") {
   return { label: `${days} days left`, detail: exact, tone: days <= 3 ? "amber" as const : "blue" as const, sortAt: due.getTime() };
 }
 
-function BreakAdvice({ previous, next }: { previous: ScheduleItem; next: ScheduleItem }) {
+type GapTravel = { toHome?: number; toUniversity?: number; loading?: boolean; error?: boolean };
+
+function isOnlineClass(item: ScheduleItem) {
+  return /online|teams|platon/i.test(`${item.room} ${item.location}`);
+}
+
+function BreakAdvice({ previous, next, travel }: { previous: ScheduleItem; next: ScheduleItem; travel?: GapTravel }) {
   const gap = Math.max(0, timeInMinutes(next.start) - timeInMinutes(previous.end));
-  const timeAtHome = Math.max(0, gap - ROUND_TRIP_MINUTES);
-  const worthIt = timeAtHome >= MINIMUM_USEFUL_HOME_TIME;
-  const previousOnline = /online|teams|platon/i.test(`${previous.room} ${previous.location}`);
-  const nextOnline = /online|teams|platon/i.test(`${next.room} ${next.location}`);
+  const previousOnline = isOnlineClass(previous);
+  const nextOnline = isOnlineClass(next);
   if (previousOnline && nextOnline) return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>No commute needed</span></div><div><b>Stay at home</b><small>Your next class is online too</small></div></div>;
-  if (previousOnline) { const leaveAt = timeInMinutes(next.start) - COMMUTE_MINUTES; return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>You are already at home</span></div><div><b>Leave for university at {String(Math.floor(leaveAt / 60)).padStart(2,"0")}:{String(leaveAt % 60).padStart(2,"0")}</b><small>~{COMMUTE_MINUTES} min to campus</small></div></div>; }
-  if (nextOnline) return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>~{COMMUTE_MINUTES} min one way</span></div><div><b>Go home for your next class</b><small>Next class is online</small></div></div>;
-  return <div className={`schedule-gap ${worthIt ? "worth-home" : "stay-campus"}`}><div><strong>{formatMinutes(gap)} break</strong><span>~{formatMinutes(ROUND_TRIP_MINUTES)} round trip</span></div><div><b>{worthIt ? "Worth going home" : "Not worth going home"}</b><small>{timeAtHome ? `About ${formatMinutes(timeAtHome)} at home` : "Stay near campus"}</small></div></div>;
+  if (travel?.loading) return <div className="schedule-gap calculating-route"><div><strong>{formatMinutes(gap)} break</strong><span>Calculating live transit…</span></div></div>;
+  if (!travel || travel.error || (!travel.toHome && !previousOnline) || (!travel.toUniversity && !nextOnline)) return <div className="schedule-gap stay-campus"><div><strong>{formatMinutes(gap)} break</strong><span>Live route unavailable</span></div><div><b>Check the route first</b><small>No recommendation without travel times</small></div></div>;
+  if (previousOnline) { const duration = travel.toUniversity!; const leaveAt = timeInMinutes(next.start)-duration; return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>You are already at home</span></div><div><b>Leave at {String(Math.floor(leaveAt/60)).padStart(2,"0")}:{String((leaveAt+1440)%60).padStart(2,"0")}</b><small>{formatMinutes(duration)} live transit estimate</small></div></div>; }
+  if (nextOnline) return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>{formatMinutes(travel.toHome!)} to home</span></div><div><b>Go home for your online class</b><small>About {formatMinutes(Math.max(0,gap-travel.toHome!))} at home</small></div></div>;
+  const assessment = assessHomeBreak(gap, travel.toHome!, travel.toUniversity!, MINIMUM_USEFUL_HOME_TIME);
+  return <div className={`schedule-gap ${assessment.worthGoingHome ? "worth-home" : "stay-campus"}`}><div><strong>{formatMinutes(gap)} break</strong><span>{formatMinutes(assessment.roundTripMinutes)} live round trip</span></div><div><b>{assessment.worthGoingHome ? "Worth going home" : "Not worth going home"}</b><small>{assessment.homeMinutes ? `${formatMinutes(assessment.homeMinutes)} at home` : "Stay near campus"}</small></div></div>;
 }
 
 function parseIcsDate(value: string) {
@@ -156,7 +167,7 @@ async function showDeviceNotification(reminder: Pick<CampusReminder, "id" | "tit
   }
 }
 
-function TodayView({ tasks, toggleTask, checklist, toggleChecklist, goSchedule, goDeadlines, openPanel, schedule, preferences, weather }: { tasks: Task[]; toggleTask: (id: number) => void; checklist: Record<string, boolean>; toggleChecklist: (key: string) => void; goSchedule: () => void; goDeadlines: () => void; openPanel: (panel: SettingsPanel) => void; schedule: ScheduleItem[]; preferences: Preferences; weather: WeatherInfo | null }) {
+function TodayView({ tasks, toggleTask, checklist, toggleChecklist, goSchedule, goDeadlines, openPanel, schedule, preferences, weather, commuteMinutes, commuteLoading }: { tasks: Task[]; toggleTask: (id: number) => void; checklist: Record<string, boolean>; toggleChecklist: (key: string) => void; goSchedule: () => void; goDeadlines: () => void; openPanel: (panel: SettingsPanel) => void; schedule: ScheduleItem[]; preferences: Preferences; weather: WeatherInfo | null; commuteMinutes: number | null; commuteLoading: boolean }) {
   const { language, t } = useI18n();
   const locale = language === "uk" ? "uk-UA" : language === "pl" ? "pl-PL" : "en-GB";
   const now = new Date();
@@ -170,7 +181,7 @@ function TodayView({ tasks, toggleTask, checklist, toggleChecklist, goSchedule, 
   const firstName = preferences.name.split(" ")[0];
   const longDate = now.toLocaleDateString(locale, {weekday:"long", day:"numeric", month:"long"});
   const classDuration = firstClass ? (() => { const [sh, sm] = firstClass.start.split(":").map(Number); const [eh, em] = firstClass.end.split(":").map(Number); return (eh * 60 + em) - (sh * 60 + sm); })() : 0;
-  const leaveAt = firstClass ? (() => { const [hour, minute] = firstClass.start.split(":").map(Number); const total = hour * 60 + minute - COMMUTE_MINUTES; return `${String(Math.floor(total / 60)).padStart(2,"0")}:${String(total % 60).padStart(2,"0")}`; })() : "";
+  const leaveAt = firstClass && commuteMinutes != null ? (() => { const total = timeInMinutes(firstClass.start) - commuteMinutes; return `${String(Math.floor((total + 1440) / 60) % 24).padStart(2,"0")}:${String((total + 1440) % 60).padStart(2,"0")}`; })() : "—";
   const nextDate = nextClass ? new Date(`${nextClass.date}T12:00:00`).toLocaleDateString(locale, {weekday:"long", day:"numeric", month:"short"}) : "";
   return <>
     <section className="day-heading">
@@ -179,7 +190,7 @@ function TodayView({ tasks, toggleTask, checklist, toggleChecklist, goSchedule, 
     </section>
     {firstClass ? <section className="focus-card">
       <div className="focus-accent" /><div className="focus-topline"><span className="status-label">NEXT CLASS TODAY</span><span className="live-dot">Starts at {firstClass.start}</span></div>
-      <div className="focus-content"><div className="course-time"><span>{firstClass.start}</span><i>{classDuration} min</i></div><div className="course-main"><h2>{firstClass.title}</h2><p>{firstClass.type} · {firstClass.university || preferences.university}</p><div className="course-place"><span><Icon name="pin" size={17}/> {firstClass.room}</span><button onClick={goSchedule}>View schedule <Icon name="chevron" size={15}/></button></div></div>{!firstClass.room.toLowerCase().includes("online") && <div className="leave-panel"><p>LEAVE HOME AT</p><strong>{leaveAt}</strong><span><Icon name="walk" size={16}/> ~{COMMUTE_MINUTES} min from {preferences.home}</span><button onClick={() => openPanel("route")}><Icon name="bus" size={17}/> View route</button></div>}</div>
+      <div className="focus-content"><div className="course-time"><span>{firstClass.start}</span><i>{classDuration} min</i></div><div className="course-main"><h2>{firstClass.title}</h2><p>{firstClass.type} · {firstClass.university || preferences.university}</p><div className="course-place"><span><Icon name="pin" size={17}/> {firstClass.room}</span><button onClick={goSchedule}>View schedule <Icon name="chevron" size={15}/></button></div></div>{!firstClass.room.toLowerCase().includes("online") && <div className="leave-panel"><p>LEAVE HOME AT</p><strong>{leaveAt}</strong><span><Icon name="walk" size={16}/> {commuteLoading ? "Calculating live transit…" : commuteMinutes != null ? `${formatMinutes(commuteMinutes)} live transit from ${preferences.home}` : "Live transit unavailable"}</span><button onClick={() => openPanel("route")}><Icon name="bus" size={17}/> View route</button></div>}</div>
       <div className="prep-row"><span><Icon name={weather && weather.code === 0 ? "sun" : "rain"} size={18}/> {weather ? weatherDescription(weather.code, weather.precipitation) : "Weather updating"}</span><span><Icon name="bag" size={18}/> Check class materials</span><span><Icon name="bottle" size={18}/> Fill your bottle</span></div>
     </section> : <section className="focus-card free-today-card"><div className="focus-accent"/><div className="free-today-icon"><Icon name="sun" size={27}/></div><div><p className="status-label">{t("Class-free day").toUpperCase()}</p><h2>{t("No classes today")}</h2><p>{nextClass ? (language === "uk" ? `Далі: ${nextClass.title} · ${nextDate} о ${nextClass.start}` : language === "pl" ? `Następne: ${nextClass.title} · ${nextDate} o ${nextClass.start}` : `Next: ${nextClass.title} · ${nextDate} at ${nextClass.start}`) : t("No university classes are scheduled.")}</p></div><button onClick={goSchedule}>{t("View timetable")} <Icon name="chevron" size={15}/></button></section>}
     <div className="today-grid">
@@ -197,6 +208,7 @@ function ScheduleView({ schedule, openImport, preferences, openItem }: { schedul
   const [weekOffset, setWeekOffset] = useState(0);
   const [selected, setSelected] = useState(() => (new Date().getDay() + 6) % 7);
   const [showWeekends, setShowWeekends] = useState(true);
+  const [gapTravel, setGapTravel] = useState<Record<string, GapTravel>>({});
   const monday = new Date();
   monday.setHours(12, 0, 0, 0);
   monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + weekOffset * 7);
@@ -210,16 +222,55 @@ function ScheduleView({ schedule, openImport, preferences, openItem }: { schedul
   weekEnd.setDate(monday.getDate() + (showWeekends ? 6 : 4));
   const weekLabel = `${monday.toLocaleDateString(locale, {day:"numeric", month:"long"})} – ${weekEnd.toLocaleDateString(locale, {day:"numeric", month:"long", year:"numeric"})}`;
   const dayItems = schedule.filter(item => item.date === weekDays[selected].iso);
+  const daySignature = dayItems.map(item => `${item.id}:${item.date}:${item.start}:${item.end}:${item.room}:${item.location}`).join("|");
   const minutes = dayItems.reduce((total, item) => total + timeInMinutes(item.end) - timeInMinutes(item.start), 0);
   const breakMinutes = dayItems.slice(1).reduce((total, item, index) => total + Math.max(0, timeInMinutes(item.start) - timeInMinutes(dayItems[index].end)), 0);
   const classCount = `${dayItems.length} ${t(dayItems.length === 1 ? "class" : "classes")}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    const gapKeys = dayItems.slice(1).map((item, index) => `${dayItems[index].id}:${item.id}`);
+    if (!gapKeys.length) { setGapTravel({}); return () => controller.abort(); }
+    const legs = dayItems.slice(1).flatMap((item, index) => {
+      const previous = dayItems[index];
+      const key = gapKeys[index];
+      return [
+        ...(!isOnlineClass(previous) ? [{id:`${key}:home`, origin:preferences.universityLocation, destination:preferences.home, departureTime:scheduleTime(previous.date, previous.end)}] : []),
+        ...(!isOnlineClass(item) ? [{id:`${key}:university`, origin:preferences.home, destination:preferences.universityLocation, arrivalTime:scheduleTime(item.date, item.start)}] : []),
+      ];
+    });
+    if (!legs.length) { setGapTravel({}); return () => controller.abort(); }
+    if (!preferences.home.trim() || !preferences.universityLocation.trim()) {
+      setGapTravel(Object.fromEntries(gapKeys.map(key => [key, {error:true}])));
+      return () => controller.abort();
+    }
+    const homeOrigin = preferences.homeLat != null && preferences.homeLon != null ? `${preferences.homeLat},${preferences.homeLon}` : preferences.home;
+    legs.forEach(leg => {
+      if (leg.origin === preferences.home) leg.origin = homeOrigin;
+      if (leg.destination === preferences.home) leg.destination = homeOrigin;
+    });
+    setGapTravel(Object.fromEntries(gapKeys.map(key => [key, {loading:true}])));
+    fetchTravelTimes(legs, controller.signal).then(results => {
+      const byId = new Map(results.map(result => [result.id, result]));
+      setGapTravel(Object.fromEntries(gapKeys.map(key => {
+        const home = byId.get(`${key}:home`);
+        const university = byId.get(`${key}:university`);
+        const previous = dayItems[gapKeys.indexOf(key)];
+        const next = dayItems[gapKeys.indexOf(key) + 1];
+        const needsHome = !isOnlineClass(previous);
+        const needsUniversity = !isOnlineClass(next);
+        return [key, {toHome:home?.minutes, toUniversity:university?.minutes, error:(needsHome && !home?.minutes) || (needsUniversity && !university?.minutes)}];
+      })));
+    }).catch(error => { if (error.name !== "AbortError") setGapTravel(Object.fromEntries(gapKeys.map(key => [key, {error:true}]))); });
+    return () => controller.abort();
+  }, [daySignature, preferences.home, preferences.universityLocation]);
+  const liveRoundTrips = Object.values(gapTravel).filter(item => item.toHome && item.toUniversity).map(item => item.toHome! + item.toUniversity!);
   function moveWeek(amount: number) { setWeekOffset(current => current + amount); setSelected(0); }
   return <section className="page-view">
     <div className="page-heading schedule-heading"><div><p className="eyebrow">{t("Timetable").toUpperCase()}</p><h1>{t("Your schedule")}</h1><p>{weekLabel}</p></div><button className="import-button" onClick={openImport}><Icon name="calendar" size={17}/> {t("Import USOS / ICS")}</button></div>
     <div className="week-navigator"><button aria-label="Previous week" onClick={() => moveWeek(-1)}><Icon name="chevron" size={18}/></button><button className="week-current" onClick={() => { setWeekOffset(0); setSelected(Math.min((new Date().getDay() + 6) % 7, showWeekends ? 6 : 4)); }}>{weekOffset === 0 ? t("This week") : weekLabel}</button><button className={`weekend-toggle ${showWeekends ? "on" : ""}`} aria-pressed={showWeekends} onClick={() => setShowWeekends(current => { if (current && selected > 4) setSelected(4); return !current; })}>{t("Weekend")}</button><button aria-label="Next week" onClick={() => moveWeek(1)}><Icon name="chevron" size={18}/></button></div>
     <div className={`week-switch ${showWeekends ? "seven-days" : "five-days"}`}>{weekDays.map((item, index) => { const count = schedule.filter(entry => entry.date === item.iso).length; return <button key={item.iso} className={selected === index ? "active" : ""} onClick={() => setSelected(index)}><span>{item.day}</span><strong>{item.date}</strong><i>{count}</i></button>; })}</div>
-    <div className="schedule-layout"><div className="day-column">{dayItems.length ? dayItems.map((item, index) => <div key={item.id}>{index > 0 && <BreakAdvice previous={dayItems[index - 1]} next={item}/>}<div className="schedule-event"><time>{item.start}</time><button className={`event-card ${index % 2 ? "mint" : "violet"}`} onClick={() => openItem(item)}><span>{item.start}–{item.end} · {item.type}</span><h3>{item.title}</h3><p>{item.room} · {item.location || preferences.universityLocation}</p>{(item.professor || item.topic) && <small className="event-meta">{[item.professor, item.topic].filter(Boolean).join(" · ")}</small>}</button></div></div>) : schedule.length ? <div className="schedule-empty class-free"><span><Icon name="sun" size={26}/></span><h3>{t("Class-free day")}</h3><p>{t("Nothing is scheduled for this day. The day is yours.")}</p></div> : <div className="schedule-empty"><span><Icon name="calendar" size={26}/></span><h3>{t("No timetable imported")}</h3><p>{t("Import your USOS calendar to fill this week automatically.")}</p><button onClick={openImport}>{t("Import timetable")}</button></div>}</div>
-      <aside className="schedule-aside panel"><p className="section-label">{t("Day summary").toUpperCase()}</p><h3>{dayItems.length ? `${classCount} · ${Math.floor(minutes / 60)}h ${minutes % 60 ? `${minutes % 60}m` : ""}` : schedule.length ? t("Class-free day") : t("No timetable")}</h3><div><span>{t("Selected day")}</span><strong>{new Date(`${weekDays[selected].iso}T12:00:00`).toLocaleDateString(locale, {weekday:"short", day:"numeric", month:"short"})}</strong></div><div><span>{t("First class")}</span><strong>{dayItems[0]?.start || "—"}</strong></div><div><span>{t("Last class ends")}</span><strong>{dayItems.at(-1)?.end || "—"}</strong></div><div><span>{t("Total breaks")}</span><strong>{dayItems.length > 1 ? formatMinutes(breakMinutes) : "—"}</strong></div><div><span>{t("Home round trip")}</span><strong>~{formatMinutes(ROUND_TRIP_MINUTES)}</strong></div><div><span>{t("Source")}</span><strong>{schedule.some(item => item.source === "manual") ? t("Imported + manual") : schedule.length ? "USOS / ICS" : t("Not imported")}</strong></div></aside>
+    <div className="schedule-layout"><div className="day-column">{dayItems.length ? dayItems.map((item, index) => { const gapKey = index > 0 ? `${dayItems[index - 1].id}:${item.id}` : ""; return <div key={item.id}>{index > 0 && <BreakAdvice previous={dayItems[index - 1]} next={item} travel={gapTravel[gapKey]}/>}<div className="schedule-event"><time>{item.start}</time><button className={`event-card ${index % 2 ? "mint" : "violet"}`} onClick={() => openItem(item)}><span>{item.start}–{item.end} · {item.type}</span><h3>{item.title}</h3><p>{item.room} · {item.location || preferences.universityLocation}</p>{(item.professor || item.topic) && <small className="event-meta">{[item.professor, item.topic].filter(Boolean).join(" · ")}</small>}</button></div></div>; }) : schedule.length ? <div className="schedule-empty class-free"><span><Icon name="sun" size={26}/></span><h3>{t("Class-free day")}</h3><p>{t("Nothing is scheduled for this day. The day is yours.")}</p></div> : <div className="schedule-empty"><span><Icon name="calendar" size={26}/></span><h3>{t("No timetable imported")}</h3><p>{t("Import your USOS calendar to fill this week automatically.")}</p><button onClick={openImport}>{t("Import timetable")}</button></div>}</div>
+      <aside className="schedule-aside panel"><p className="section-label">{t("Day summary").toUpperCase()}</p><h3>{dayItems.length ? `${classCount} · ${Math.floor(minutes / 60)}h ${minutes % 60 ? `${minutes % 60}m` : ""}` : schedule.length ? t("Class-free day") : t("No timetable")}</h3><div><span>{t("Selected day")}</span><strong>{new Date(`${weekDays[selected].iso}T12:00:00`).toLocaleDateString(locale, {weekday:"short", day:"numeric", month:"short"})}</strong></div><div><span>{t("First class")}</span><strong>{dayItems[0]?.start || "—"}</strong></div><div><span>{t("Last class ends")}</span><strong>{dayItems.at(-1)?.end || "—"}</strong></div><div><span>{t("Total breaks")}</span><strong>{dayItems.length > 1 ? formatMinutes(breakMinutes) : "—"}</strong></div><div><span>{t("Home round trip")}</span><strong>{liveRoundTrips.length ? `~${formatMinutes(liveRoundTrips[0])}` : dayItems.length > 1 ? "Calculating…" : "—"}</strong></div><div><span>{t("Source")}</span><strong>{schedule.some(item => item.source === "manual") ? t("Imported + manual") : schedule.length ? "USOS / ICS" : t("Not imported")}</strong></div></aside>
     </div>
   </section>;
 }
@@ -279,7 +330,7 @@ function SettingsPanelModal({ panel, preferences, notificationPermission, reques
   }
   const content = {
     class: { kicker: "CLASS DETAILS", title: "Project Management", body: <div className="detail-list"><div><span>Topic</span><strong>Risk Management</strong></div><div><span>Professor</span><strong>Prof. Kowalski</strong></div><div><span>Room</span><strong>214 · Main Building</strong></div><div><span>Time</span><strong>10:00–11:30</strong></div></div> },
-    route: { kicker: "LIVE COMMUTE", title: `Route to ${preferences.university}`, body: <div className="route-detail"><div><Icon name="home"/><span><b>From</b> {preferences.home}</span></div><i/><div><Icon name="bus"/><span><b>Mode</b> Public transport · ~{COMMUTE_MINUTES} min</span></div><i/><div><Icon name="pin"/><span><b>To</b> {preferences.universityLocation}</span></div><a className="maps-button" href={mapsUrl} target="_blank" rel="noreferrer"><Icon name="bus" size={16}/> Open live transit directions</a></div> },
+    route: { kicker: "LIVE COMMUTE", title: `Route to ${preferences.university}`, body: <div className="route-detail"><div><Icon name="home"/><span><b>From</b> {preferences.home}</span></div><i/><div><Icon name="bus"/><span><b>Mode</b> Public transport · timed for your class</span></div><i/><div><Icon name="pin"/><span><b>To</b> {preferences.universityLocation}</span></div><a className="maps-button" href={mapsUrl} target="_blank" rel="noreferrer"><Icon name="bus" size={16}/> Open live transit directions</a></div> },
     project: { kicker: "ACTIVE PROJECT", title: "HRM Group Project", body: <div className="detail-list"><div><span>Your responsibility</span><strong>Research methodology</strong></div><div><span>Next milestone</span><strong>Outline review · Friday</strong></div><div><span>Team progress</span><strong>62% complete</strong></div></div> },
   } as const;
   if (panel === "class" || panel === "route" || panel === "project") { const item = content[panel]; return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><section className="add-modal detail-modal"><div className="modal-heading"><div><p className="section-label">{item.kicker}</p><h2>{item.title}</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div>{item.body}<button className="primary-button" onClick={close}>Done</button></section></div>; }
@@ -388,6 +439,8 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
   const [cloudReady, setCloudReady] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState<DeviceNotificationState>(() => "Notification" in window ? Notification.permission : "unsupported");
   const [reminderQueue, setReminderQueue] = useState<CampusReminder[]>([]);
+  const [liveCommuteMinutes, setLiveCommuteMinutes] = useState<number | null>(null);
+  const [commuteLoading, setCommuteLoading] = useState(false);
   const doneCount = useMemo(() => tasks.filter(task => task.done).length, [tasks]);
   const deadlineTasks = useMemo<Task[]>(() => [...tasks, ...added.map(item => { const meta = deadlineMeta(item.date, item.time); return {id:item.id, title:item.title, course:item.kind, due:meta.label, tone:meta.tone, sortAt:meta.sortAt, done:Boolean(item.done)}; })].filter(item => !item.done).sort((a, b) => (a.sortAt ?? Number.MAX_SAFE_INTEGER) - (b.sortAt ?? Number.MAX_SAFE_INTEGER)).slice(0, 3), [tasks, added]);
   useEffect(() => {
@@ -422,6 +475,23 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
     fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,precipitation,weather_code&timezone=auto`, {signal: controller.signal}).then(response => response.ok ? response.json() : Promise.reject(new Error("Weather unavailable"))).then(data => setWeather({temperature:data.current.temperature_2m, precipitation:data.current.precipitation, code:data.current.weather_code, location:preferences.home})).catch(error => { if (error.name !== "AbortError") setWeather(null); });
     return () => controller.abort();
   }, [preferences.home, preferences.homeLat, preferences.homeLon]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const today = localIso(new Date());
+    const firstPhysicalClass = schedule.find(item => item.date === today && !isOnlineClass(item));
+    if (!cloudReady || !firstPhysicalClass || !preferences.home.trim() || !preferences.universityLocation.trim()) {
+      setLiveCommuteMinutes(null);
+      setCommuteLoading(false);
+      return () => controller.abort();
+    }
+    const origin = preferences.homeLat != null && preferences.homeLon != null ? `${preferences.homeLat},${preferences.homeLon}` : preferences.home;
+    setCommuteLoading(true);
+    fetchTravelTimes([{id:"next-campus", origin, destination:preferences.universityLocation, arrivalTime:scheduleTime(firstPhysicalClass.date, firstPhysicalClass.start)}], controller.signal)
+      .then(results => setLiveCommuteMinutes(results[0]?.minutes ?? null))
+      .catch(error => { if (error.name !== "AbortError") setLiveCommuteMinutes(null); })
+      .finally(() => { if (!controller.signal.aborted) setCommuteLoading(false); });
+    return () => controller.abort();
+  }, [cloudReady, schedule, preferences.home, preferences.homeLat, preferences.homeLon, preferences.universityLocation]);
   useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute("content", dark ? "#11121d" : "#f4f5f9"); localStorage.setItem(accountKey("theme"), dark ? "dark" : "light"); }, [dark]);
   useEffect(() => {
     if (!cloudReady || !preferences.onboardingComplete) return;
@@ -429,7 +499,7 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
     const checkReminders = () => {
       let seen = new Set<string>();
       try { seen = new Set(JSON.parse(localStorage.getItem(seenKey) || "[]")); } catch { /* Start with a clean reminder history. */ }
-      const due = collectDueReminders(schedule, added, preferences, new Date(), COMMUTE_MINUTES, language).filter(reminder => !seen.has(reminder.id));
+      const due = collectDueReminders(schedule, added, preferences, new Date(), liveCommuteMinutes ?? COMMUTE_MINUTES, language).filter(reminder => !seen.has(reminder.id));
       if (!due.length) return;
       due.forEach(reminder => seen.add(reminder.id));
       localStorage.setItem(seenKey, JSON.stringify([...seen].slice(-250)));
@@ -441,7 +511,7 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
     const checkWhenVisible = () => { if (document.visibilityState === "visible") checkReminders(); };
     document.addEventListener("visibilitychange", checkWhenVisible);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", checkWhenVisible); };
-  }, [cloudReady, schedule, added, preferences, language, userId]);
+  }, [cloudReady, schedule, added, preferences, language, userId, liveCommuteMinutes]);
   if (!cloudReady) return <main className="auth-page"><div className="auth-loading">Loading your campus…</div></main>;
   if (!preferences.onboardingComplete) return <Onboarding preferences={preferences} save={setPreferences} signOut={onSignOut}/>;
   function navigate(next: View) { setView(next); window.scrollTo({top: 0, behavior: "smooth"}); }
@@ -459,7 +529,7 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
   }
   return <div className="app-shell">
     <aside className="sidebar"><button className="brand" onClick={() => navigate("today")} aria-label="Campus home"><span><Icon name="book" size={19}/></span><strong>campus</strong></button><nav><NavButton active={view === "today"} icon="sun" label={t("Today")} onClick={() => navigate("today")}/><NavButton active={view === "schedule"} icon="calendar" label={t("Schedule")} onClick={() => navigate("schedule")}/><button className="add-button" onClick={() => setAddMode("choose")}><Icon name="plus"/><span>{t("Add new")}</span></button><NavButton active={view === "deadlines"} icon="flag" label={t("Deadlines")} onClick={() => navigate("deadlines")}/><NavButton active={view === "more"} icon="grid" label={t("More")} onClick={() => navigate("more")}/></nav><div className="semester-card"><span>SEMESTER PROGRESS</span><div><i style={{width:"38%"}}/></div><p><b>Week 5</b> of 13</p></div><button className="sidebar-profile" onClick={() => navigate("more")}><span>{preferences.name.split(" ").map(word => word[0]).join("").slice(0,2).toUpperCase()}</span><div><strong>{preferences.name.split(" ")[0]}</strong><small>{doneCount ? `${doneCount} task${doneCount > 1 ? "s" : ""} done` : preferences.programme}</small></div><Icon name="chevron" size={15}/></button></aside>
-    <main className="main-content"><header className="mobile-header"><button className="brand" onClick={() => navigate("today")}><span><Icon name="book" size={18}/></span><strong>campus</strong></button><button className="avatar-button" onClick={() => navigate("more")}>{preferences.name.split(" ").map(word => word[0]).join("").slice(0,2).toUpperCase()}</button></header>{view === "today" && <TodayView tasks={deadlineTasks} toggleTask={toggleDeadline} checklist={checklist} toggleChecklist={key => setChecklist(items => ({...items, [key]: !items[key]}))} goSchedule={() => navigate("schedule")} goDeadlines={() => navigate("deadlines")} openPanel={setSettingsPanel} schedule={schedule} preferences={preferences} weather={weather}/>} {view === "schedule" && <ScheduleView schedule={schedule} preferences={preferences} openImport={() => setShowImport(true)} openItem={setSelectedScheduleItem}/>} {view === "deadlines" && <DeadlinesView tasks={tasks} toggleTask={toggleTask} added={added} toggleAdded={toggleAdded} deleteAdded={id => setAdded(items => items.filter(item => item.id !== id))} editAdded={item => { setEditingItem(item); setAddMode(null); }} openAdd={() => setAddMode("deadline")}/>} {view === "more" && <MoreView dark={dark} setDark={setDark} preferences={preferences} hasSchedule={schedule.length > 0} openImport={() => setShowImport(true)} openPanel={setSettingsPanel} onSignOut={onSignOut} changeLanguage={next => { setLanguage(next); setPreferences(current => ({...current, language:next})); }}/>}<footer>Campus Companion · Built for busy student days</footer></main>
+    <main className="main-content"><header className="mobile-header"><button className="brand" onClick={() => navigate("today")}><span><Icon name="book" size={18}/></span><strong>campus</strong></button><button className="avatar-button" onClick={() => navigate("more")}>{preferences.name.split(" ").map(word => word[0]).join("").slice(0,2).toUpperCase()}</button></header>{view === "today" && <TodayView tasks={deadlineTasks} toggleTask={toggleDeadline} checklist={checklist} toggleChecklist={key => setChecklist(items => ({...items, [key]: !items[key]}))} goSchedule={() => navigate("schedule")} goDeadlines={() => navigate("deadlines")} openPanel={setSettingsPanel} schedule={schedule} preferences={preferences} weather={weather} commuteMinutes={liveCommuteMinutes} commuteLoading={commuteLoading}/>} {view === "schedule" && <ScheduleView schedule={schedule} preferences={preferences} openImport={() => setShowImport(true)} openItem={setSelectedScheduleItem}/>} {view === "deadlines" && <DeadlinesView tasks={tasks} toggleTask={toggleTask} added={added} toggleAdded={toggleAdded} deleteAdded={id => setAdded(items => items.filter(item => item.id !== id))} editAdded={item => { setEditingItem(item); setAddMode(null); }} openAdd={() => setAddMode("deadline")}/>} {view === "more" && <MoreView dark={dark} setDark={setDark} preferences={preferences} hasSchedule={schedule.length > 0} openImport={() => setShowImport(true)} openPanel={setSettingsPanel} onSignOut={onSignOut} changeLanguage={next => { setLanguage(next); setPreferences(current => ({...current, language:next})); }}/>}<footer>Campus Companion · Built for busy student days</footer></main>
     <nav className="bottom-nav"><NavButton active={view === "today"} icon="sun" label={t("Today")} onClick={() => navigate("today")}/><NavButton active={view === "schedule"} icon="calendar" label={t("Schedule")} onClick={() => navigate("schedule")}/><button className="mobile-add" onClick={() => setAddMode("choose")} aria-label={t("Add new")}><Icon name="plus" size={25}/></button><NavButton active={view === "deadlines"} icon="flag" label={t("Deadlines")} onClick={() => navigate("deadlines")}/><NavButton active={view === "more"} icon="grid" label={t("More")} onClick={() => navigate("more")}/></nav>
     {reminderQueue[0] && <aside className={`reminder-toast ${reminderQueue[0].kind}`} role="status"><span className="reminder-toast-icon"><Icon name={reminderQueue[0].kind === "deadline" ? "flag" : reminderQueue[0].kind === "leave" ? "walk" : "sun"} size={19}/></span><div><strong>{reminderQueue[0].title}</strong><p>{reminderQueue[0].body}</p><button onClick={() => { navigate(reminderQueue[0].view); setReminderQueue(current => current.slice(1)); }}>{t("View reminder")}</button></div><button className="reminder-dismiss" aria-label={t("Dismiss")} onClick={() => setReminderQueue(current => current.slice(1))}>×</button></aside>}
     {addMode === "choose" && <AddChoiceModal close={() => setAddMode(null)} choose={setAddMode}/>}
