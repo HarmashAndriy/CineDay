@@ -1,1303 +1,393 @@
 "use client";
 
-import Skeleton from "react-loading-skeleton";
-import { useEffect, useMemo, useState } from "react";
-import { AdminPage } from "./AdminPage";
-import type { AudienceLanguage, CityId, LanguageType, Movie, ScheduleResponse } from "./schedule-types";
-import { useAnalytics } from "./useAnalytics";
-import { moviePath, parseFilmPath } from "./movie-route";
-import { movieDescription, movieMetadata } from "./movie-metadata";
+import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { AuthScreen } from "./AuthScreen";
+import { supabase } from "./supabase";
 
-type Selection = "today" | "tomorrow" | "weekend" | "custom";
-type DatePreference = { selection: Selection; customDate: string };
-type ActivePage = "schedule" | "repertoire";
-type ShowtimeDateMode = "none" | "weekday" | "date";
-type ThemePreference = "system" | "light" | "dark";
+type View = "today" | "schedule" | "deadlines" | "more";
+type AddMode = "choose" | "deadline" | "class" | "exam" | "pickup" | null;
+type Task = { id: number; title: string; course: string; due: string; tone: "red" | "amber" | "blue"; done: boolean; sortAt?: number };
+type AddedItem = { id: number; title: string; kind: string; date: string; time?: string; done?: boolean };
+type ScheduleItem = { id: string; date: string; start: string; end: string; title: string; type: string; room: string; location: string; university?: string; professor?: string; topic?: string; source?: "imported" | "manual" };
+type SettingsPanel = "profile" | "locations" | "transport" | "notifications" | "class" | "route" | "project" | null;
+type Preferences = { name: string; programme: string; home: string; university: string; universityLocation: string; homeLat?: number; homeLon?: number; passStart: string; passDays: string; passPrice: string; leaveAlerts: boolean; deadlineAlerts: boolean; tomorrowOverview: boolean; onboardingComplete?: boolean };
+type WeatherInfo = { temperature: number; code: number; precipitation: number; location: string };
 
-const DAY_MS = 86_400_000;
-const STORAGE_KEY = "kinoden:selected-date:v1";
-const LANGUAGE_STORAGE_KEY = "kinoden:language:v1";
-const CITY_STORAGE_KEY = "kinoden:city:v1";
-const THEME_STORAGE_KEY = "kinoden:theme:v1";
+const initialTasks: Task[] = [];
+const sampleTaskTitles = new Set(["Submit risk register", "Read chapters 4–5", "Prepare research outline"]);
+const sampleAddedTitles = new Set(["Review seminar notes"]);
+const COMMUTE_MINUTES = 45;
+const ROUND_TRIP_MINUTES = COMMUTE_MINUTES * 2;
+const MINIMUM_USEFUL_HOME_TIME = 45;
 
-function readThemePreference(): ThemePreference {
-  const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-  return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
-}
-
-function text(language: AudienceLanguage, ukrainian: string, english: string) {
-  return language === "uk" ? ukrainian : english;
-}
-
-function locale(language: AudienceLanguage) {
-  return language === "uk" ? "uk-UA" : "en-GB";
-}
-
-function cityName(city: CityId, language: AudienceLanguage) {
-  if (city === "krakow") return language === "uk" ? "Краків" : "Kraków";
-  return language === "uk" ? "Варшава" : "Warsaw";
-}
-
-function cityLocative(city: CityId, language: AudienceLanguage) {
-  if (language === "en") return cityName(city, language);
-  return city === "krakow" ? "Кракові" : "Варшаві";
-}
-
-function addDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
-}
-
-function toLocalIso(date: Date) {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+function localIso(date: Date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
   return local.toISOString().slice(0, 10);
 }
 
-function fromLocalIso(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  return new Date(year, month - 1, day);
+function timeInMinutes(value: string) {
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours * 60 + minutes;
 }
 
-function sentenceCase(value: string) {
-  return value.charAt(0).toUpperCase() + value.slice(1);
+function formatMinutes(value: number) {
+  if (value <= 0) return "Back-to-back";
+  const hours = Math.floor(value / 60);
+  const minutes = value % 60;
+  return `${hours ? `${hours}h ` : ""}${minutes ? `${minutes}m` : ""}`.trim();
 }
 
-function longDate(date: Date, language: AudienceLanguage) {
-  return sentenceCase(
-    new Intl.DateTimeFormat(locale(language), {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-    }).format(date),
-  );
+function formatDeadline(date: string, time?: string) {
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T12:00:00`) : null;
+  const day = parsed ? parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : date;
+  return time ? `${day} · ${time}` : day;
 }
 
-function shortDate(date: Date, language: AudienceLanguage) {
-  return new Intl.DateTimeFormat(locale(language), {
-    day: "numeric",
-    month: "short",
-  })
-    .format(date)
-    .replace(".", "");
+function deadlineMeta(date: string, time = "23:59") {
+  const due = new Date(`${date}T${time}:00`);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
+  const days = Math.round((dueDay.getTime() - today.getTime()) / 86400000);
+  const exact = formatDeadline(date, time);
+  if (due.getTime() < now.getTime()) return { label: "Overdue", detail: exact, tone: "red" as const, sortAt: due.getTime() };
+  if (days === 0) return { label: "Due today", detail: time, tone: "red" as const, sortAt: due.getTime() };
+  if (days === 1) return { label: "Tomorrow", detail: time, tone: "amber" as const, sortAt: due.getTime() };
+  return { label: `${days} days left`, detail: exact, tone: days <= 3 ? "amber" as const : "blue" as const, sortAt: due.getTime() };
 }
 
-function shortWeekday(value: string, language: AudienceLanguage) {
-  return sentenceCase(
-    new Intl.DateTimeFormat(locale(language), { weekday: "short" })
-      .format(fromLocalIso(value))
-      .replace(".", ""),
-  );
+function BreakAdvice({ previous, next }: { previous: ScheduleItem; next: ScheduleItem }) {
+  const gap = Math.max(0, timeInMinutes(next.start) - timeInMinutes(previous.end));
+  const timeAtHome = Math.max(0, gap - ROUND_TRIP_MINUTES);
+  const worthIt = timeAtHome >= MINIMUM_USEFUL_HOME_TIME;
+  const previousOnline = /online|teams|platon/i.test(`${previous.room} ${previous.location}`);
+  const nextOnline = /online|teams|platon/i.test(`${next.room} ${next.location}`);
+  if (previousOnline && nextOnline) return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>No commute needed</span></div><div><b>Stay at home</b><small>Your next class is online too</small></div></div>;
+  if (previousOnline) { const leaveAt = timeInMinutes(next.start) - COMMUTE_MINUTES; return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>You are already at home</span></div><div><b>Leave for university at {String(Math.floor(leaveAt / 60)).padStart(2,"0")}:{String(leaveAt % 60).padStart(2,"0")}</b><small>~{COMMUTE_MINUTES} min to campus</small></div></div>; }
+  if (nextOnline) return <div className="schedule-gap worth-home"><div><strong>{formatMinutes(gap)} break</strong><span>~{COMMUTE_MINUTES} min one way</span></div><div><b>Go home for your next class</b><small>Next class is online</small></div></div>;
+  return <div className={`schedule-gap ${worthIt ? "worth-home" : "stay-campus"}`}><div><strong>{formatMinutes(gap)} break</strong><span>~{formatMinutes(ROUND_TRIP_MINUTES)} round trip</span></div><div><b>{worthIt ? "Worth going home" : "Not worth going home"}</b><small>{timeAtHome ? `About ${formatMinutes(timeAtHome)} at home` : "Stay near campus"}</small></div></div>;
 }
 
-function updatedTime(value: string, language: AudienceLanguage) {
-  return new Intl.DateTimeFormat(locale(language), {
-    timeZone: "Europe/Warsaw",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
+function parseIcsDate(value: string) {
+  const clean = value.replace(/[^0-9TZ]/g, "");
+  return { date: `${clean.slice(0, 4)}-${clean.slice(4, 6)}-${clean.slice(6, 8)}`, time: clean.length >= 13 ? `${clean.slice(9, 11)}:${clean.slice(11, 13)}` : "00:00" };
 }
 
-function priceFromLabel(value: number, language: AudienceLanguage) {
-  const price = new Intl.NumberFormat("pl-PL", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
-  return text(language, `від ${price} zł`, `from ${price} zł`);
+function cleanIcsText(value = "") {
+  return value.replace(/\\n/g, " · ").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\").trim();
 }
 
-function PricingNote({ language }: { language: AudienceLanguage }) {
-  return (
-    <aside className="pricing-note">
-      <span aria-hidden="true">i</span>
-      <p>
-        {text(
-          language,
-          "Ціни «від» розраховані за відкритими тарифами кінотеатрів, перевіреними 20.08.2026. Остаточна сума залежить від місця, формату, доплат і акцій та відображається під час бронювання.",
-          "Prices “from” are based on the cinemas’ published tariffs, checked on 20 Aug 2026. The final total depends on the seat, format, surcharges and promotions, and is shown during booking.",
-        )}
-      </p>
-    </aside>
-  );
-}
-
-function setMetaContent(attribute: "name" | "property", key: string, content?: string) {
-  const selector = `meta[${attribute}="${key}"]`;
-  let element = document.head.querySelector<HTMLMetaElement>(selector);
-  if (!content) {
-    element?.remove();
-    return;
-  }
-  if (!element) {
-    element = document.createElement("meta");
-    element.setAttribute(attribute, key);
-    document.head.appendChild(element);
-  }
-  element.content = content;
-}
-
-function setCanonicalLink(href: string) {
-  let element = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (!element) {
-    element = document.createElement("link");
-    element.rel = "canonical";
-    document.head.appendChild(element);
-  }
-  element.href = href;
-}
-
-function MovieArtwork({ movie, language, className = "" }: { movie: Movie; language: AudienceLanguage; className?: string }) {
-  const [posterFailed, setPosterFailed] = useState(false);
-  const hasPoster = Boolean(movie.posterUrl && !posterFailed);
-
-  return (
-    <div
-      className={`poster poster-${movie.posterTone} ${hasPoster ? "poster-has-image" : ""} ${className}`.trim()}
-      {...(!hasPoster ? { role: "img", "aria-label": text(language, `Постер фільму «${movie.title}»`, `Poster for “${movie.title}”`) } : {})}
-    >
-      {hasPoster ? (
-        <>
-          <img className="poster-backdrop" src={movie.posterUrl} alt="" aria-hidden="true" />
-          <img
-            className="poster-image"
-            src={movie.posterUrl}
-            alt={text(language, `Обкладинка фільму «${movie.title}»`, `Cover for “${movie.title}”`)}
-            loading="lazy"
-            decoding="async"
-            onError={() => setPosterFailed(true)}
-          />
-        </>
-      ) : (
-        <>
-          <span className="poster-overline">{movie.posterEyebrow}</span>
-          <strong>{movie.posterTitle}</strong>
-        </>
-      )}
-    </div>
-  );
-}
-
-function movieWord(count: number, language: AudienceLanguage) {
-  if (language === "en") return count === 1 ? "film" : "films";
-  const lastTwo = count % 100;
-  const last = count % 10;
-  if (lastTwo >= 11 && lastTwo <= 14) return "фільмів";
-  if (last === 1) return "фільм";
-  if (last >= 2 && last <= 4) return "фільми";
-  return "фільмів";
-}
-
-function sessionWord(count: number, language: AudienceLanguage) {
-  if (language === "en") return count === 1 ? "showtime" : "showtimes";
-  const lastTwo = count % 100;
-  const last = count % 10;
-  if (lastTwo >= 11 && lastTwo <= 14) return "сеансів";
-  if (last === 1) return "сеанс";
-  if (last >= 2 && last <= 4) return "сеанси";
-  return "сеансів";
-}
-
-function cinemaWord(count: number, language: AudienceLanguage) {
-  if (language === "en") return count === 1 ? "cinema" : "cinemas";
-  const lastTwo = count % 100;
-  const last = count % 10;
-  if (lastTwo >= 11 && lastTwo <= 14) return "кінотеатрів";
-  if (last === 1) return "кінотеатр";
-  if (last >= 2 && last <= 4) return "кінотеатри";
-  return "кінотеатрів";
-}
-
-function languageLabel(type: LanguageType, language: AudienceLanguage) {
-  if (language === "en") {
-    if (type === "dubbed") return "English dub";
-    if (type === "subtitles") return "English subtitles";
-    return "English audio";
-  }
-  if (type === "dubbed") return "UA дубляж";
-  if (type === "subtitles") return "UA субтитри";
-  return "UA оригінал";
-}
-
-function readLanguage(): AudienceLanguage {
-  const routeLanguage = parseFilmPath(window.location.pathname)?.language;
-  if (routeLanguage) return routeLanguage;
-  return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "en" ? "en" : "uk";
-}
-
-function readCity(): CityId {
-  const routeCity = parseFilmPath(window.location.pathname)?.city;
-  if (routeCity) return routeCity;
-  return window.localStorage.getItem(CITY_STORAGE_KEY) === "krakow" ? "krakow" : "warsaw";
-}
-
-function upcomingWeekend(today: Date) {
-  const weekday = today.getDay();
-  const daysUntilSaturday = weekday === 6 ? 0 : weekday === 0 ? 6 : 6 - weekday;
-  const saturday = addDays(today, daysUntilSaturday);
-  return { saturday, sunday: addDays(saturday, 1) };
-}
-
-function readDatePreference(minDate: string, maxDate: string): DatePreference {
-  const fallback: DatePreference = { selection: "today", customDate: minDate };
-
+function universityFromUrl(value: string) {
   try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (!saved) return fallback;
-
-    const parsed = JSON.parse(saved) as Partial<DatePreference>;
-    const selection = parsed.selection && ["today", "tomorrow", "weekend", "custom"].includes(parsed.selection)
-      ? parsed.selection
-      : fallback.selection;
-    const customDate = parsed.customDate && parsed.customDate >= minDate && parsed.customDate <= maxDate
-      ? parsed.customDate
-      : fallback.customDate;
-
-    return { selection, customDate };
-  } catch {
-    return fallback;
-  }
+    const host = new URL(value).hostname.toLowerCase();
+    if (host.includes("vistula.edu.pl")) return "Vistula University";
+    const usosMatch = host.match(/(?:usosapps|usosweb)\.([^.]+)\./);
+    if (usosMatch) return usosMatch[1].replace(/[-_]/g, " ").replace(/\b\w/g, letter => letter.toUpperCase());
+  } catch { /* A downloaded file has no source URL. */ }
+  return "";
 }
 
-function SiteHeader({
-  activePage,
-  language,
-  city,
-  themePreference,
-  onLanguageChange,
-  onCityChange,
-  onThemePreferenceChange,
-}: {
-  activePage: ActivePage;
-  language: AudienceLanguage;
-  city: CityId;
-  themePreference: ThemePreference;
-  onLanguageChange: (language: AudienceLanguage) => void;
-  onCityChange: (city: CityId) => void;
-  onThemePreferenceChange: (theme: ThemePreference) => void;
-}) {
-  const themeOptions = [
-    { value: "system", icon: "◐", uk: "Автоматична тема", en: "Automatic theme" },
-    { value: "light", icon: "☀", uk: "Світла тема", en: "Light theme" },
-    { value: "dark", icon: "☾", uk: "Темна тема", en: "Dark theme" },
-  ] as const;
-  const activeTheme = themeOptions.find((option) => option.value === themePreference) ?? themeOptions[0];
-  const nextTheme = themePreference === "system" ? "light" : themePreference === "light" ? "dark" : "system";
-  const nextThemeLabel = themeOptions.find((option) => option.value === nextTheme) ?? themeOptions[0];
-
-  return (
-    <header className="topbar">
-      <a className="brand" href="/" aria-label={text(language, "Кінодень — на головну", "CineDay — home")}>
-        <span>{language === "uk" ? "Кінодень" : "CineDay"}</span>
-      </a>
-      <div className="header-controls">
-        <label className="location-chip">
-          <span className="location-dot" aria-hidden="true" />
-          <span className="sr-only">{text(language, "Місто", "City")}</span>
-          <select
-            value={city}
-            onChange={(event) => onCityChange(event.target.value as CityId)}
-            aria-label={`${text(language, "Місто", "City")}: ${cityName(city, language)}`}
-          >
-            <option value="warsaw">{cityName("warsaw", language)}</option>
-            <option value="krakow">{cityName("krakow", language)}</option>
-          </select>
-          <svg className="location-chevron" aria-hidden="true" viewBox="0 0 12 12">
-            <path d="m2.5 4.5 3.5 3 3.5-3" />
-          </svg>
-        </label>
-        <div className="language-switcher" role="group" aria-label={text(language, "Мова сайту й сеансів", "Site and showtime language")}>
-          {(["uk", "en"] as const).map((value) => (
-            <button
-              className={language === value ? "active" : ""}
-              type="button"
-              aria-pressed={language === value}
-              onClick={() => onLanguageChange(value)}
-              key={value}
-            >
-              {value === "uk" ? "UA" : "EN"}
-            </button>
-          ))}
-        </div>
-        <div className="theme-switcher">
-          <button
-            className="active"
-            type="button"
-            aria-label={text(
-              language,
-              `${activeTheme.uk}. Перемкнути на: ${nextThemeLabel.uk.toLocaleLowerCase("uk-UA")}`,
-              `${activeTheme.en}. Switch to: ${nextThemeLabel.en.toLocaleLowerCase("en-GB")}`,
-            )}
-            title={language === "uk" ? activeTheme.uk : activeTheme.en}
-            onClick={() => onThemePreferenceChange(nextTheme)}
-          >
-            <span aria-hidden="true">{activeTheme.icon}</span>
-          </button>
-        </div>
-      </div>
-      <nav className="header-nav" aria-label={text(language, "Основна навігація", "Main navigation")}>
-        <a className={activePage === "schedule" ? "active" : ""} href="/" aria-current={activePage === "schedule" ? "page" : undefined}>
-          {text(language, "Сеанси", "Showtimes")}
-        </a>
-        <a className={activePage === "repertoire" ? "active" : ""} href="/repertuar" aria-current={activePage === "repertoire" ? "page" : undefined}>
-          {text(language, "Репертуар", "Repertoire")}
-        </a>
-      </nav>
-    </header>
-  );
+function parseIcsCalendar(source: string): ScheduleItem[] {
+  const unfolded = source.replace(/\r?\n[ \t]/g, "");
+  return unfolded.split("BEGIN:VEVENT").slice(1).map((block, index) => {
+    const read = (key: string) => cleanIcsText(block.match(new RegExp(`^${key}(?:;[^:]*)?:(.*)$`, "m"))?.[1]);
+    const start = parseIcsDate(read("DTSTART"));
+    const end = parseIcsDate(read("DTEND"));
+    const rawSummary = read("SUMMARY");
+    const [prefix, ...nameParts] = rawSummary.split(" - ");
+    const title = (nameParts.length ? nameParts.join(" - ") : prefix).split("; SPEC.:")[0].trim();
+    const description = read("DESCRIPTION");
+    const room = description.match(/Room:\s*([^·]+)/i)?.[1]?.trim() || "Room TBA";
+    const university = description.split("·").map(part => part.trim()).find(part => /university|academy|college|polytechnic|school/i.test(part) && !/^https?:/i.test(part));
+    return { id: `${start.date}-${start.time}-${index}`, date: start.date, start: start.time, end: end.time, title, type: nameParts.length ? prefix : "Class", room, location: read("LOCATION"), university };
+  }).filter(item => item.date && item.title).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`));
 }
 
-function LoadingCards({ language }: { language: AudienceLanguage }) {
-  return (
-    <div className="loading-grid" role="status" aria-live="polite">
-      <span className="sr-only">{text(language, "Оновлюємо живий розклад…", "Updating the live schedule…")}</span>
-      {[0, 1].map((item) => (
-        <article className="movie-card loading-card" key={item}>
-          <Skeleton height={250} borderRadius={0} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
-          <div className="movie-content">
-            <Skeleton width="66%" height={25} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
-            <Skeleton width="42%" height={12} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
-            <div className="loading-cinema">
-              <Skeleton width="48%" height={14} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
-              <Skeleton width="82%" height={42} borderRadius={11} baseColor="var(--panel-soft)" highlightColor="var(--panel-raised)" />
-            </div>
-          </div>
-        </article>
-      ))}
+function Icon({ name, size = 20 }: { name: string; size?: number }) {
+  const paths: Record<string, ReactNode> = {
+    sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"/></>,
+    calendar: <><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 10h18"/></>,
+    flag: <><path d="M5 21V4"/><path d="M5 5h10l-1.5 3L15 11H5"/></>,
+    grid: <><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></>,
+    plus: <path d="M12 5v14M5 12h14"/>,
+    rain: <><path d="M7 17h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.2 8.1 4.5 4.5 0 0 0 7 17Z"/><path d="m8 20-1 2M13 20l-1 2M18 20l-1 2"/></>,
+    walk: <><circle cx="13" cy="4" r="2"/><path d="m10 22 2-7-3-3 2-5 4 3 3 1M6 22l3-7M14 15l4 7"/></>,
+    pin: <><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></>,
+    bag: <><path d="M6 8h12l1 13H5L6 8Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/></>,
+    bottle: <><path d="M9 3h6M10 3v4l-2 3v10a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V10l-2-3V3"/><path d="M8 13h8"/></>,
+    chevron: <path d="m9 18 6-6-6-6"/>,
+    check: <path d="m5 12 4 4L19 6"/>,
+    home: <><path d="m3 11 9-8 9 8"/><path d="M5 10v11h14V10M9 21v-7h6v7"/></>,
+    bus: <><rect x="5" y="3" width="14" height="17" rx="3"/><path d="M5 9h14M8 20v2M16 20v2"/><circle cx="9" cy="15" r="1"/><circle cx="15" cy="15" r="1"/></>,
+    moon: <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>,
+    settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.1A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.1A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.4 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.14.37.36.7.66.96.3.27.69.41 1.1.41H21v4h-.1a1.7 1.7 0 0 0-1.5.63Z"/></>,
+    book: <><path d="M4 4h6a3 3 0 0 1 3 3v14a3 3 0 0 0-3-3H4V4Z"/><path d="M20 4h-4a3 3 0 0 0-3 3v14a3 3 0 0 1 3-3h4V4Z"/></>,
+  };
+  return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+function NavButton({ active, icon, label, onClick }: { active: boolean; icon: string; label: string; onClick: () => void }) {
+  return <button className={`nav-button ${active ? "active" : ""}`} onClick={onClick} aria-current={active ? "page" : undefined}><Icon name={icon}/><span>{label}</span></button>;
+}
+
+function weatherDescription(code: number, precipitation: number) {
+  if (precipitation > 0 || (code >= 51 && code <= 82)) return "Rain nearby";
+  if (code >= 95) return "Thunderstorms";
+  if (code >= 71 && code <= 77) return "Snow";
+  if (code >= 1 && code <= 3) return "Partly cloudy";
+  if (code === 0) return "Clear sky";
+  return "Current conditions";
+}
+
+function TodayView({ tasks, toggleTask, checklist, toggleChecklist, goSchedule, goDeadlines, openPanel, schedule, preferences, weather }: { tasks: Task[]; toggleTask: (id: number) => void; checklist: Record<string, boolean>; toggleChecklist: (key: string) => void; goSchedule: () => void; goDeadlines: () => void; openPanel: (panel: SettingsPanel) => void; schedule: ScheduleItem[]; preferences: Preferences; weather: WeatherInfo | null }) {
+  const now = new Date();
+  const todayIso = now.toLocaleDateString("sv-SE");
+  const tomorrow = new Date(now); tomorrow.setDate(tomorrow.getDate() + 1);
+  const tomorrowIso = tomorrow.toLocaleDateString("sv-SE");
+  const todayItems = schedule.filter(item => item.date === todayIso);
+  const tomorrowItems = schedule.filter(item => item.date === tomorrowIso);
+  const nextClass = schedule.find(item => item.date >= todayIso);
+  const firstClass = todayItems[0];
+  const firstName = preferences.name.split(" ")[0];
+  const longDate = now.toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long"});
+  const classDuration = firstClass ? (() => { const [sh, sm] = firstClass.start.split(":").map(Number); const [eh, em] = firstClass.end.split(":").map(Number); return (eh * 60 + em) - (sh * 60 + sm); })() : 0;
+  const leaveAt = firstClass ? (() => { const [hour, minute] = firstClass.start.split(":").map(Number); const total = hour * 60 + minute - COMMUTE_MINUTES; return `${String(Math.floor(total / 60)).padStart(2,"0")}:${String(total % 60).padStart(2,"0")}`; })() : "";
+  const nextDate = nextClass ? new Date(`${nextClass.date}T12:00:00`).toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"short"}) : "";
+  return <>
+    <section className="day-heading">
+      <div><p className="eyebrow">{longDate}</p><h1>Good morning, {firstName}.</h1><p className="heading-copy">{todayItems.length ? `${todayItems.length} ${todayItems.length === 1 ? "class" : "classes"} today. Your first one starts at ${todayItems[0].start}.` : schedule.length ? "Today is class-free. Your time is yours." : "Import your timetable to plan the day around your classes."}</p></div>
+      <div className="weather-pill"><Icon name={weather && weather.code === 0 ? "sun" : "rain"}/><div><strong>{weather ? `${Math.round(weather.temperature)}°` : "—°"}</strong><span>{weather ? `${weather.location} · ${weatherDescription(weather.code, weather.precipitation)}` : "Updating local weather…"}</span></div></div>
+    </section>
+    {firstClass ? <section className="focus-card">
+      <div className="focus-accent" /><div className="focus-topline"><span className="status-label">NEXT CLASS TODAY</span><span className="live-dot">Starts at {firstClass.start}</span></div>
+      <div className="focus-content"><div className="course-time"><span>{firstClass.start}</span><i>{classDuration} min</i></div><div className="course-main"><h2>{firstClass.title}</h2><p>{firstClass.type} · {firstClass.university || preferences.university}</p><div className="course-place"><span><Icon name="pin" size={17}/> {firstClass.room}</span><button onClick={goSchedule}>View schedule <Icon name="chevron" size={15}/></button></div></div>{!firstClass.room.toLowerCase().includes("online") && <div className="leave-panel"><p>LEAVE HOME AT</p><strong>{leaveAt}</strong><span><Icon name="walk" size={16}/> ~{COMMUTE_MINUTES} min from {preferences.home}</span><button onClick={() => openPanel("route")}><Icon name="bus" size={17}/> View route</button></div>}</div>
+      <div className="prep-row"><span><Icon name={weather && weather.code === 0 ? "sun" : "rain"} size={18}/> {weather ? weatherDescription(weather.code, weather.precipitation) : "Weather updating"}</span><span><Icon name="bag" size={18}/> Check class materials</span><span><Icon name="bottle" size={18}/> Fill your bottle</span></div>
+    </section> : <section className="focus-card free-today-card"><div className="focus-accent"/><div className="free-today-icon"><Icon name="sun" size={27}/></div><div><p className="status-label">CLASS-FREE DAY</p><h2>No classes today</h2><p>{nextClass ? `Next: ${nextClass.title} · ${nextDate} at ${nextClass.start}` : "There are no more upcoming classes in the imported timetable."}</p></div><button onClick={goSchedule}>View timetable <Icon name="chevron" size={15}/></button></section>}
+    <div className="today-grid">
+      <section className="panel timeline-panel"><div className="panel-heading"><div><p className="section-label">TODAY'S PLAN</p><h3>{todayItems.length ? "Your classes at a glance" : "A clear day"}</h3></div><button className="text-button" onClick={goSchedule}>Full schedule <Icon name="chevron" size={15}/></button></div><div className="timeline">{todayItems.length ? todayItems.map((item, index) => <div className={`timeline-item ${index === 0 ? "active" : ""}`} key={item.id}><time>{item.start}</time><div className="rail"><i/></div><div><strong>{item.title}</strong><span>{item.room} · until {item.end}</span></div></div>) : <div className="empty-today-plan"><span><Icon name="sun"/></span><div><strong>No university commitments</strong><p>Nothing from {preferences.university} is scheduled today.</p></div></div>}</div></section>
+      <section className="panel tasks-panel"><div className="panel-heading"><div><p className="section-label">UPCOMING</p><h3>Deadlines</h3></div><span className="count-badge">{tasks.filter(t => !t.done).length}</span></div><div className="task-list">{tasks.length ? tasks.map(task => <button key={task.id} className={`task-row ${task.done ? "done" : ""}`} onClick={() => toggleTask(task.id)}><span className={`check-circle ${task.done ? "checked" : ""}`}>{task.done && <Icon name="check" size={13}/>}</span><span className="task-copy"><strong>{task.title}</strong><small>{task.course}</small></span><span className={`due ${task.tone}`}>{task.due}</span></button>) : <div className="deadline-empty-compact"><Icon name="flag" size={20}/><span><strong>No deadlines yet</strong><small>Add one when you have something due.</small></span></div>}</div><button className="panel-action" onClick={goDeadlines}>{tasks.length ? "View all deadlines" : "Add your first deadline"} <Icon name="chevron" size={15}/></button></section>
+      <section className="panel prep-panel">{todayItems.length ? <><div className="panel-heading"><div><p className="section-label">BEFORE YOU LEAVE</p><h3>Ready for campus?</h3></div><span className="progress-copy">{Object.values(checklist).filter(Boolean).length}/4</span></div><div className="progress-track"><i style={{width: `${Object.values(checklist).filter(Boolean).length * 25}%`}}/></div><div className="check-grid">{[["laptop","Laptop + charger"],["assignment","Printed assignment"],["umbrella","Umbrella"],["bottle","Water bottle"]].map(([key,label]) => <button key={key} className={checklist[key] ? "checked" : ""} onClick={() => toggleChecklist(key)}><span>{checklist[key] && <Icon name="check" size={13}/>}</span>{label}</button>)}</div></> : <div className="free-prep"><span><Icon name="home"/></span><div><p className="section-label">NO CAMPUS PREP</p><h3>Nothing to pack today</h3><small>Your checklist will return on your next class day.</small></div></div>}</section>
+      <section className="panel evening-panel"><div className="moon-icon"><Icon name="moon"/></div><div><p className="section-label">TOMORROW</p><h3>{tomorrowItems.length ? `${tomorrowItems.length} ${tomorrowItems.length === 1 ? "class" : "classes"}, first at ${tomorrowItems[0].start}` : "Tomorrow is class-free"}</h3><p>{tomorrowItems.length ? `${tomorrowItems[0].title} · ${tomorrowItems[0].room}` : "No university classes are scheduled."}</p></div><button aria-label="View tomorrow" onClick={goSchedule}><Icon name="chevron"/></button></section>
     </div>
-  );
+  </>;
 }
 
-function MovieCard({
-  movie,
-  dateMode,
-  collapsible = false,
-  language,
-  city,
-}: {
-  movie: Movie;
-  dateMode: ShowtimeDateMode;
-  collapsible?: boolean;
-  language: AudienceLanguage;
-  city: CityId;
-}) {
-  const [screeningsOpen, setScreeningsOpen] = useState(false);
-  const showtimeCount = movie.screenings.reduce((total, screening) => total + screening.showtimes.length, 0);
-  const cinemaCount = new Set(movie.screenings.map((screening) => screening.cinema)).size;
-  const providers = [...new Set(movie.screenings.map((screening) => screening.provider))];
-  const detailPath = moviePath(movie, language, city);
-  const cinemaRows = (
-    <div className="cinema-list">
-      {movie.screenings.map((screening) => (
-        <section className="cinema-row" key={`${movie.id}-${screening.cinema}-${screening.languageType}`}>
-          <div className="cinema-line">
-            <div className="cinema-name">
-              <strong>{screening.cinema}</strong>
-              <span>{screening.address}</span>
-            </div>
-            <span className="language-badge">{languageLabel(screening.languageType, language)}</span>
-          </div>
-          <div className="showtimes" aria-label={`${text(language, "Сеанси", "Showtimes at")} ${screening.cinema}`}>
-            {screening.showtimes.map((showtime) => (
-              <a
-                href={showtime.bookingUrl}
-                key={showtime.sessionId}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`${movie.title}, ${screening.cinema}, ${dateMode === "weekday" ? `${shortWeekday(showtime.date, language)}, ` : dateMode === "date" ? `${shortDate(fromLocalIso(showtime.date), language)}, ` : ""}${showtime.time}${showtime.priceFrom !== undefined ? `, ${priceFromLabel(showtime.priceFrom, language)}` : ""}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
-              >
-                <span className="showtime-main">
-                  {dateMode !== "none" && (
-                    <span className={`showtime-day ${dateMode === "date" ? "showtime-date" : ""}`}>
-                      {dateMode === "weekday" ? shortWeekday(showtime.date, language) : shortDate(fromLocalIso(showtime.date), language)}
-                    </span>
-                  )}
-                  <span>{showtime.time}</span>
-                </span>
-                {showtime.priceFrom !== undefined && (
-                  <span className="showtime-price">{priceFromLabel(showtime.priceFrom, language)}</span>
-                )}
-              </a>
-            ))}
-          </div>
-        </section>
-      ))}
-    </div>
-  );
-
-  return (
-    <article className="movie-card" id={movie.id}>
-      <a
-        className="movie-poster-link"
-        href={detailPath}
-        aria-label={text(language, `Детальніше про фільм «${movie.title}»`, `More about “${movie.title}”`)}
-      >
-        <MovieArtwork movie={movie} language={language} />
-      </a>
-
-      <div className="movie-content">
-        <div className="movie-title-row">
-          <div>
-            <h3><a href={detailPath}>{movie.title}</a></h3>
-            <p>{movie.genre} · {movie.runtime}</p>
-          </div>
-          <div
-            className="provider-badges"
-            aria-label={text(language, "Мережі кінотеатрів", "Cinema chains")}
-          >
-            {providers.map((provider) => (
-              <span className="provider-badge" data-provider={provider} key={provider}>
-                {provider}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <a className="movie-details-link" href={detailPath}>
-          {text(language, "Про фільм і всі сеанси", "Film details and all showtimes")} <span aria-hidden="true">→</span>
-        </a>
-
-        {collapsible ? (
-          <div className={`screenings-disclosure ${screeningsOpen ? "open" : ""}`}>
-            <button
-              className="screenings-summary"
-              type="button"
-              aria-expanded={screeningsOpen}
-              aria-controls={`${movie.id}-screenings`}
-              onClick={() => setScreeningsOpen((open) => !open)}
-            >
-              <span>{showtimeCount} {sessionWord(showtimeCount, language)} · {cinemaCount} {cinemaWord(cinemaCount, language)}</span>
-              <span className="disclosure-chevron" aria-hidden="true" />
-            </button>
-            <div
-              className="screenings-panel"
-              id={`${movie.id}-screenings`}
-              aria-hidden={!screeningsOpen}
-              inert={!screeningsOpen}
-            >
-              {cinemaRows}
-            </div>
-          </div>
-        ) : cinemaRows}
-      </div>
-    </article>
-  );
+function ScheduleView({ schedule, openImport, preferences, openItem }: { schedule: ScheduleItem[]; openImport: () => void; preferences: Preferences; openItem: (item: ScheduleItem) => void }) {
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [selected, setSelected] = useState(() => (new Date().getDay() + 6) % 7);
+  const [showWeekends, setShowWeekends] = useState(true);
+  const monday = new Date();
+  monday.setHours(12, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + weekOffset * 7);
+  const allWeekDays = Array.from({length: 7}, (_, index) => { const value = new Date(monday); value.setDate(monday.getDate() + index); return { day: value.toLocaleDateString("en-GB", {weekday:"short"}), date: value.toLocaleDateString("en-GB", {day:"2-digit"}), iso: localIso(value) }; });
+  const weekDays = showWeekends ? allWeekDays : allWeekDays.slice(0, 5);
+  const weekEnd = new Date(monday); weekEnd.setDate(monday.getDate() + (showWeekends ? 6 : 4));
+  const weekLabel = `${monday.toLocaleDateString("en-GB", {day:"numeric", month:"long"})} – ${weekEnd.toLocaleDateString("en-GB", {day:"numeric", month:"long", year:"numeric"})}`;
+  const dayItems = schedule.filter(item => item.date === weekDays[selected].iso);
+  const minutes = dayItems.reduce((total, item) => { const [sh, sm] = item.start.split(":").map(Number); const [eh, em] = item.end.split(":").map(Number); return total + (eh * 60 + em) - (sh * 60 + sm); }, 0);
+  const breakMinutes = dayItems.slice(1).reduce((total, item, index) => total + Math.max(0, timeInMinutes(item.start) - timeInMinutes(dayItems[index].end)), 0);
+  function moveWeek(amount: number) { setWeekOffset(current => current + amount); setSelected(0); }
+  return <section className="page-view"><div className="page-heading schedule-heading"><div><p className="eyebrow">TIMETABLE</p><h1>Your schedule</h1><p>{weekLabel}</p></div><button className="import-button" onClick={openImport}><Icon name="calendar" size={17}/> Import USOS / ICS</button></div><div className="week-navigator"><button aria-label="Previous week" onClick={() => moveWeek(-1)}><Icon name="chevron" size={18}/></button><button className="week-current" onClick={() => { setWeekOffset(0); setSelected(Math.min((new Date().getDay() + 6) % 7, showWeekends ? 6 : 4)); }}>{weekOffset === 0 ? "This week" : weekLabel}</button><button className={`weekend-toggle ${showWeekends ? "on" : ""}`} aria-pressed={showWeekends} onClick={() => setShowWeekends(current => { if (current && selected > 4) setSelected(4); return !current; })}>Weekend</button><button aria-label="Next week" onClick={() => moveWeek(1)}><Icon name="chevron" size={18}/></button></div><div className={`week-switch ${showWeekends ? "seven-days" : "five-days"}`}>{weekDays.map((item, index) => { const count = schedule.filter(entry => entry.date === item.iso).length; return <button key={item.iso} className={selected === index ? "active" : ""} onClick={() => setSelected(index)}><span>{item.day}</span><strong>{item.date}</strong><i>{count}</i></button>; })}</div><div className="schedule-layout"><div className="day-column">{dayItems.length ? dayItems.map((item, index) => <div key={item.id}>{index > 0 && <BreakAdvice previous={dayItems[index - 1]} next={item}/>}<div className="schedule-event"><time>{item.start}</time><button className={`event-card ${index % 2 ? "mint" : "violet"}`} onClick={() => openItem(item)}><span>{item.start}–{item.end} · {item.type}</span><h3>{item.title}</h3><p>{item.room} · {item.location || preferences.universityLocation}</p>{(item.professor || item.topic) && <small className="event-meta">{[item.professor, item.topic].filter(Boolean).join(" · ")}</small>}</button></div></div>) : schedule.length ? <div className="schedule-empty class-free"><span><Icon name="sun" size={26}/></span><h3>Class-free day</h3><p>Nothing is scheduled for {weekDays[selected].day}. The day is yours.</p></div> : <div className="schedule-empty"><span><Icon name="calendar" size={26}/></span><h3>No timetable imported</h3><p>Import your USOS calendar to fill this week automatically.</p><button onClick={openImport}>Import timetable</button></div>}</div><aside className="schedule-aside panel"><p className="section-label">DAY SUMMARY</p><h3>{dayItems.length ? `${dayItems.length} ${dayItems.length === 1 ? "class" : "classes"} · ${Math.floor(minutes / 60)}h ${minutes % 60 ? `${minutes % 60}m` : ""}` : schedule.length ? "Class-free day" : "No timetable"}</h3><div><span>Selected day</span><strong>{new Date(`${weekDays[selected].iso}T12:00:00`).toLocaleDateString("en-GB", {weekday:"short", day:"numeric", month:"short"})}</strong></div><div><span>First class</span><strong>{dayItems[0]?.start || "—"}</strong></div><div><span>Last class ends</span><strong>{dayItems.at(-1)?.end || "—"}</strong></div><div><span>Total breaks</span><strong>{dayItems.length > 1 ? formatMinutes(breakMinutes) : "—"}</strong></div><div><span>Home round trip</span><strong>~{formatMinutes(ROUND_TRIP_MINUTES)}</strong></div><div><span>Source</span><strong>{schedule.some(item => item.source === "manual") ? "Imported + manual" : schedule.length ? "USOS / ICS" : "Not imported"}</strong></div></aside></div></section>;
 }
 
-function SchedulePage({
-  language,
-  city,
-  themePreference,
-  onLanguageChange,
-  onCityChange,
-  onThemePreferenceChange,
-}: {
-  language: AudienceLanguage;
-  city: CityId;
-  themePreference: ThemePreference;
-  onLanguageChange: (language: AudienceLanguage) => void;
-  onCityChange: (city: CityId) => void;
-  onThemePreferenceChange: (theme: ThemePreference) => void;
-}) {
-  const today = useMemo(() => {
-    const current = new Date();
-    return new Date(current.getFullYear(), current.getMonth(), current.getDate());
-  }, []);
-  const tomorrow = useMemo(() => addDays(today, 1), [today]);
-  const weekend = useMemo(() => upcomingWeekend(today), [today]);
-  const minDate = toLocalIso(today);
-  const maxDate = toLocalIso(new Date(today.getTime() + DAY_MS * 14));
+function DeadlinesView({ tasks, toggleTask, added, toggleAdded, deleteAdded, editAdded, openAdd }: { tasks: Task[]; toggleTask: (id: number) => void; added: AddedItem[]; toggleAdded: (id: number) => void; deleteAdded: (id: number) => void; editAdded: (item: AddedItem) => void; openAdd: () => void }) {
+  const combined = [...tasks.map(item => ({...item, dueLabel:item.due, dueDetail:"", sortAt:item.sortAt ?? Number.MAX_SAFE_INTEGER, userAdded:false})), ...added.map(item => { const meta = deadlineMeta(item.date, item.time); return {id:item.id,title:item.title,course:item.kind,due:formatDeadline(item.date, item.time),dueLabel:meta.label,dueDetail:meta.detail,tone:meta.tone,sortAt:meta.sortAt,done:Boolean(item.done),userAdded:true}; })].sort((a, b) => Number(a.done) - Number(b.done) || a.sortAt - b.sortAt);
+  return <section className="page-view"><div className="page-heading"><div><p className="eyebrow">WORKLOAD</p><h1>Deadlines</h1><p>Everything that needs your attention, in one place.</p></div><button className="import-button" onClick={openAdd}><Icon name="plus" size={17}/> Add deadline</button></div><div className="deadline-stats"><div><strong>{combined.length}</strong><span>Total</span></div><div><strong>{combined.filter(item => !item.done).length}</strong><span>Open</span></div><div><strong>{combined.filter(item => item.tone === "red").length}</strong><span>High priority</span></div></div><div className="deadline-board deadline-board-clean"><section className="panel"><div className="panel-heading"><div><p className="section-label">YOUR DEADLINES</p><h3>Coming up</h3></div></div>{combined.length ? combined.map(task => <div className={`deadline-row ${task.done ? "done" : ""}`} key={task.id}><span className={`deadline-date ${task.tone}`}><b>{task.dueLabel}</b><small>{task.dueDetail || "Added"}</small></span><span><strong>{task.title}</strong><small>{task.course}</small></span><span className="priority">{task.tone === "red" ? "High" : task.tone === "amber" ? "Medium" : "Normal"}</span><span className="deadline-actions"><button className={`check-circle ${task.done ? "checked" : ""}`} aria-label={task.done ? "Mark incomplete" : "Mark complete"} onClick={() => task.userAdded ? toggleAdded(task.id) : toggleTask(task.id)}>{task.done && <Icon name="check" size={13}/>}</button>{task.userAdded && <><button className="deadline-edit" onClick={() => editAdded(added.find(item => item.id === task.id)!)}>Edit</button><button className="deadline-delete" aria-label={`Delete ${task.title}`} onClick={() => deleteAdded(task.id)}>×</button></>}</span></div>) : <div className="schedule-empty deadline-empty"><span><Icon name="flag" size={26}/></span><h3>No deadlines yet</h3><p>Your deadlines will appear here after you add them.</p><button onClick={openAdd}>Add your first deadline</button></div>}</section></div></section>;
+}
 
-  const [datePreference, setDatePreference] = useState<DatePreference>(() => readDatePreference(minDate, maxDate));
-  const { selection, customDate } = datePreference;
-  const [calendarOpen, setCalendarOpen] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
+function MoreView({ dark, setDark, preferences, hasSchedule, openImport, openPanel, onSignOut }: { dark: boolean; setDark: (value: boolean) => void; preferences: Preferences; hasSchedule: boolean; openImport: () => void; openPanel: (panel: SettingsPanel) => void; onSignOut: () => void }) {
+  const enabledAlerts = [preferences.leaveAlerts, preferences.deadlineAlerts, preferences.tomorrowOverview].filter(Boolean).length;
+  const items = [
+    { icon: "book", title: "Import university timetable", copy: hasSchedule ? "Connected · saved on this device" : "Connect USOS or an ICS file", action: openImport },
+    { icon: "pin", title: "Home & university", copy: `${preferences.home} → ${preferences.universityLocation}`, action: () => openPanel("locations") },
+    { icon: "walk", title: "Route to university", copy: `Live public transport from ${preferences.home}`, action: () => openPanel("route") },
+    { icon: "bus", title: "Transport pass", copy: preferences.passStart ? `${preferences.passDays}-day pass · ${preferences.passPrice} zł` : "Add activation, duration and price", action: () => openPanel("transport") },
+    { icon: "settings", title: "Notifications", copy: `${enabledAlerts} of 3 reminders enabled`, action: () => openPanel("notifications") },
+    { icon: "grid", title: "Log out", copy: "Sign out of this account", action: onSignOut },
+  ];
+  const initials = preferences.name.split(" ").map(word => word[0]).join("").slice(0, 2).toUpperCase();
+  return <section className="page-view"><div className="page-heading"><p className="eyebrow">YOUR SPACE</p><h1>More</h1><p>Settings and services that power your daily plan.</p></div><div className="more-layout"><section className="profile-card panel"><div className="profile-avatar">{initials}</div><div><h3>{preferences.name}</h3><p>{preferences.programme}</p></div><button onClick={() => openPanel("profile")}>Edit profile</button></section><section className="settings-list panel">{items.map(item => <button key={item.title} onClick={item.action}><span className="setting-icon"><Icon name={item.icon}/></span><span><strong>{item.title}</strong><small>{item.copy}</small></span><Icon name="chevron" size={17}/></button>)}<div className="theme-row"><span className="setting-icon"><Icon name="moon"/></span><span><strong>Dark mode</strong><small>Reduce glare in the evening</small></span><button className={`switch ${dark ? "on" : ""}`} onClick={() => setDark(!dark)} aria-pressed={dark}><i/></button></div></section></div></section>;
+}
 
-  useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ selection, customDate }));
-  }, [customDate, selection]);
-
-  useEffect(() => {
-    document.title = text(
-      language,
-      `Кінодень — кіно українською у ${cityLocative(city, language)}`,
-      `CineDay — films in English in ${cityLocative(city, language)}`,
-    );
-  }, [city, language]);
-
-  const requestedDates = useMemo(() => {
-    if (selection === "today") return [toLocalIso(today)];
-    if (selection === "tomorrow") return [toLocalIso(tomorrow)];
-    if (selection === "weekend") return [toLocalIso(weekend.saturday), toLocalIso(weekend.sunday)];
-    return [customDate];
-  }, [customDate, selection, today, tomorrow, weekend]);
-  const datesKey = requestedDates.join(",");
-  const requestKey = `${city}:${language}:${datesKey}:${refreshKey}`;
-  const [requestState, setRequestState] = useState<{
-    key: string;
-    schedule: ScheduleResponse | null;
-    error: string | null;
-  }>({ key: "", schedule: null, error: null });
-  const loading = requestState.key !== requestKey;
-  const schedule = loading ? null : requestState.schedule;
-  const error = loading ? null : requestState.error;
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    const query = new URLSearchParams({ dates: datesKey, language, city });
-    fetch(`/api/schedule?${query}`, {
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const body = await response.json() as ScheduleResponse | { error?: string };
-        if (!response.ok) {
-          throw new Error(text(language, "Не вдалося оновити розклад.", "The schedule could not be updated."));
-        }
-        return body as ScheduleResponse;
-      })
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setRequestState({ key: requestKey, schedule: data, error: null });
-        }
-      })
-      .catch((reason: unknown) => {
-        if (reason instanceof DOMException && reason.name === "AbortError") return;
-        setRequestState({
-          key: requestKey,
-          schedule: null,
-          error: reason instanceof Error ? reason.message : text(language, "Не вдалося оновити розклад.", "The schedule could not be updated."),
-        });
-      });
-
-    return () => controller.abort();
-  }, [city, datesKey, language, requestKey]);
-
-  function transitionTo(nextSelection: Selection, nextDate?: string) {
-    setDatePreference((current) => ({
-      selection: nextSelection,
-      customDate: nextDate ?? current.customDate,
-    }));
+function SettingsPanelModal({ panel, preferences, close, save }: { panel: Exclude<SettingsPanel, null>; preferences: Preferences; close: () => void; save: (next: Preferences) => void }) {
+  const [draft, setDraft] = useState(preferences);
+  const [locationStatus, setLocationStatus] = useState("");
+  const locationSecure = window.isSecureContext;
+  const routeOrigin = preferences.homeLat != null && preferences.homeLon != null ? `${preferences.homeLat},${preferences.homeLon}` : preferences.home;
+  const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(routeOrigin)}&destination=${encodeURIComponent(preferences.universityLocation)}&travelmode=transit&dir_action=navigate`;
+  function useCurrentLocation() {
+    if (!locationSecure) { setLocationStatus("Phone location is blocked on this temporary HTTP link. Enter coordinates below, or use this button after the app is hosted on HTTPS."); return; }
+    if (!navigator.geolocation) { setLocationStatus("Location is not available on this device."); return; }
+    setLocationStatus("Finding your location…");
+    navigator.geolocation.getCurrentPosition(position => { setDraft(current => ({...current, home: "Current location", homeLat: position.coords.latitude, homeLon: position.coords.longitude})); setLocationStatus("Current location saved for weather and routes."); }, () => setLocationStatus("Location permission was not granted. Your typed home location will be used instead."), {enableHighAccuracy:true, timeout:10000});
   }
+  const content = {
+    class: { kicker: "CLASS DETAILS", title: "Project Management", body: <div className="detail-list"><div><span>Topic</span><strong>Risk Management</strong></div><div><span>Professor</span><strong>Prof. Kowalski</strong></div><div><span>Room</span><strong>214 · Main Building</strong></div><div><span>Time</span><strong>10:00–11:30</strong></div></div> },
+    route: { kicker: "LIVE COMMUTE", title: `Route to ${preferences.university}`, body: <div className="route-detail"><div><Icon name="home"/><span><b>From</b> {preferences.home}</span></div><i/><div><Icon name="bus"/><span><b>Mode</b> Public transport · ~{COMMUTE_MINUTES} min</span></div><i/><div><Icon name="pin"/><span><b>To</b> {preferences.universityLocation}</span></div><a className="maps-button" href={mapsUrl} target="_blank" rel="noreferrer"><Icon name="bus" size={16}/> Open live transit directions</a></div> },
+    project: { kicker: "ACTIVE PROJECT", title: "HRM Group Project", body: <div className="detail-list"><div><span>Your responsibility</span><strong>Research methodology</strong></div><div><span>Next milestone</span><strong>Outline review · Friday</strong></div><div><span>Team progress</span><strong>62% complete</strong></div></div> },
+  } as const;
+  if (panel === "class" || panel === "route" || panel === "project") { const item = content[panel]; return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><section className="add-modal detail-modal"><div className="modal-heading"><div><p className="section-label">{item.kicker}</p><h2>{item.title}</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div>{item.body}<button className="primary-button" onClick={close}>Done</button></section></div>; }
+  function submit(event: FormEvent) { event.preventDefault(); save(draft); close(); }
+  const titles = { profile: ["PROFILE", "About you"], locations: ["TRAVEL", "Home & university"], transport: ["PUBLIC TRANSPORT", "Your transport pass"], notifications: ["REMINDERS", "Notifications"] } as const;
+  return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><form className="add-modal settings-modal" onSubmit={submit}><div className="modal-heading"><div><p className="section-label">{titles[panel][0]}</p><h2>{titles[panel][1]}</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div>
+    {panel === "profile" && <><label>Name<input value={draft.name} onChange={event => setDraft({...draft, name: event.target.value})}/></label><label>Programme and year<input value={draft.programme} onChange={event => setDraft({...draft, programme: event.target.value})}/></label></>}
+    {panel === "locations" && <><label>Home location<input value={draft.home} onChange={event => setDraft({...draft, home: event.target.value})}/></label><button className="location-button" type="button" onClick={useCurrentLocation}><Icon name="pin" size={16}/> {locationSecure ? "Use current location" : "Current location requires HTTPS"}</button>{locationStatus && <p className="location-status">{locationStatus}</p>}<div className="form-grid coordinate-grid"><label>Latitude<input type="number" step="any" value={draft.homeLat ?? ""} onChange={event => setDraft({...draft, homeLat: event.target.value ? Number(event.target.value) : undefined})}/></label><label>Longitude<input type="number" step="any" value={draft.homeLon ?? ""} onChange={event => setDraft({...draft, homeLon: event.target.value ? Number(event.target.value) : undefined})}/></label></div><label>University location<input value={draft.universityLocation} onChange={event => setDraft({...draft, universityLocation: event.target.value})}/></label><p className="modal-copy settings-help">Used for local weather, live transit directions, leave times and gap planning.</p></>}
+    {panel === "transport" && <><label>Activation date<input type="date" value={draft.passStart} onChange={event => setDraft({...draft, passStart: event.target.value})}/></label><div className="form-grid"><label>Duration<select value={draft.passDays} onChange={event => setDraft({...draft, passDays: event.target.value})}><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></label><label>Price (zł)<input type="number" min="0" value={draft.passPrice} onChange={event => setDraft({...draft, passPrice: event.target.value})}/></label></div>{draft.passStart && <p className="pass-result">Renewal due <strong>{new Date(new Date(draft.passStart).getTime() + Number(draft.passDays) * 86400000).toLocaleDateString("en-GB", {day:"numeric", month:"long", year:"numeric"})}</strong></p>}</>}
+    {panel === "notifications" && <div className="notification-options">{[["leaveAlerts","Leave-time alerts","Know when to head out"],["deadlineAlerts","Deadline reminders","One day and two hours before"],["tomorrowOverview","Tomorrow overview","Every evening at 20:00"]].map(([key,title,copy]) => <button type="button" key={key} onClick={() => setDraft({...draft, [key]: !draft[key as keyof Preferences]})}><span><strong>{title}</strong><small>{copy}</small></span><i className={`switch ${draft[key as keyof Preferences] ? "on" : ""}`}><b/></i></button>)}</div>}
+    <button className="primary-button" type="submit">Save changes</button>
+  </form></div>;
+}
 
-  function stepToDate(nextDate: string) {
-    if (nextDate === minDate) transitionTo("today");
-    else if (nextDate === toLocalIso(tomorrow)) transitionTo("tomorrow");
-    else transitionTo("custom", nextDate);
-    setCalendarOpen(false);
+function ImportScheduleModal({ close, importSchedule }: { close: () => void; importSchedule: (items: ScheduleItem[], university?: string) => void }) {
+  const [url, setUrl] = useState("");
+  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [message, setMessage] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!url.trim()) return;
+    setStatus("loading"); setMessage("");
+    try {
+      const response = await fetch(url.trim());
+      if (!response.ok) throw new Error(`Calendar returned ${response.status}`);
+      const items = parseIcsCalendar(await response.text());
+      if (!items.length) throw new Error("No upcoming classes were found in this calendar.");
+      importSchedule(items, items.find(item => item.university)?.university || universityFromUrl(url)); close();
+    } catch (error) {
+      setStatus("error");
+      setMessage(error instanceof Error ? error.message : "The calendar could not be imported.");
+    }
   }
-
-  const selectedDate = selection === "today"
-    ? today
-    : selection === "tomorrow"
-      ? tomorrow
-      : selection === "custom"
-        ? fromLocalIso(customDate)
-        : weekend.saturday;
-
-  const previousDate = addDays(fromLocalIso(requestedDates[0]), -1);
-  const nextDate = addDays(fromLocalIso(requestedDates[requestedDates.length - 1]), 1);
-  const previousDateValue = toLocalIso(previousDate);
-  const nextDateValue = toLocalIso(nextDate);
-  const canGoPrevious = previousDateValue >= minDate;
-  const canGoNext = nextDateValue <= maxDate;
-
-  const visibleMovies = schedule?.movies ?? [];
-  const nextScreening = visibleMovies
-    .flatMap((movie) =>
-      movie.screenings.flatMap((screening) =>
-        screening.showtimes.map((showtime) => ({ movie, screening, showtime })),
-      ),
-    )
-    .sort((a, b) => a.showtime.startsAt.localeCompare(b.showtime.startsAt))[0];
-
-  const activeLabel = selection === "today"
-    ? text(language, "Сьогодні", "Today")
-    : selection === "tomorrow"
-      ? text(language, "Завтра", "Tomorrow")
-      : selection === "weekend"
-        ? text(language, "Цими вихідними", "This weekend")
-        : shortDate(selectedDate, language);
-
-  const dateKicker = selection === "weekend"
-    ? `${shortDate(weekend.saturday, language)} — ${shortDate(weekend.sunday, language)}`
-    : longDate(selectedDate, language);
-
-  const activeProviders = schedule?.providers.filter((provider) => provider.status !== "error") ?? [];
-  const hasPartialData = schedule?.providers.some((provider) => provider.status !== "ok") ?? false;
-
-  return (
-    <main className="site-shell">
-      <SiteHeader
-        activePage="schedule"
-        language={language}
-        city={city}
-        themePreference={themePreference}
-        onLanguageChange={onLanguageChange}
-        onCityChange={onCityChange}
-        onThemePreferenceChange={onThemePreferenceChange}
-      />
-
-      <section className="intro" id="top">
-        <p className="eyebrow">
-          {text(
-            language,
-            `Кіно українською у ${cityLocative(city, language)}`,
-            `Films in English in ${cityLocative(city, language)}`,
-          )}
-        </p>
-        <h1>{text(language, "Що дивимось?", "What are we watching?")}</h1>
-        <p className="intro-copy">
-          {text(language, "Живі сеанси міста — від афіші одразу до квитка.", "Live city showtimes — straight from the programme to your ticket.")}
-        </p>
-      </section>
-
-      <section className="date-control-area" aria-label={text(language, "Дата сеансів", "Showtime date")}>
-        <div className="date-navigation">
-          <button
-            className="date-step-button previous"
-            type="button"
-            disabled={!canGoPrevious}
-            aria-label={text(language, `Попередня дата — ${longDate(previousDate, language)}`, `Previous date — ${longDate(previousDate, language)}`)}
-            onClick={() => stepToDate(previousDateValue)}
-          >
-            <span className="date-step-chevron" aria-hidden="true" />
-          </button>
-
-          <nav className="day-selector" aria-label={text(language, "Оберіть день", "Choose a day")}>
-            {([
-              ["today", text(language, "Сьогодні", "Today")],
-              ["tomorrow", text(language, "Завтра", "Tomorrow")],
-              ["weekend", text(language, "Вихідні", "Weekend")],
-            ] as const).map(([value, label]) => (
-              <button
-                className={`day-button ${selection === value ? "active" : ""}`}
-                type="button"
-                onClick={() => transitionTo(value)}
-                aria-pressed={selection === value}
-                key={value}
-              >
-                {label}
-              </button>
-            ))}
-            <button
-              className={`calendar-button ${selection === "custom" ? "active" : ""}`}
-              type="button"
-              aria-label={selection === "custom"
-                ? text(language, `Обрано ${longDate(selectedDate, language)}. Змінити дату`, `${longDate(selectedDate, language)} selected. Change date`)
-                : text(language, "Обрати іншу дату", "Choose another date")}
-              aria-expanded={calendarOpen}
-              aria-controls="calendar-panel"
-              onClick={() => setCalendarOpen((open) => !open)}
-            >
-              <span aria-hidden="true">＋</span>
-              {selection === "custom" && <span>{shortDate(selectedDate, language)}</span>}
-            </button>
-          </nav>
-
-          <button
-            className="date-step-button next"
-            type="button"
-            disabled={!canGoNext}
-            aria-label={text(language, `Наступна дата — ${longDate(nextDate, language)}`, `Next date — ${longDate(nextDate, language)}`)}
-            onClick={() => stepToDate(nextDateValue)}
-          >
-            <span className="date-step-chevron" aria-hidden="true" />
-          </button>
-        </div>
-
-        {calendarOpen && (
-          <div className="calendar-panel" id="calendar-panel">
-            <div>
-              <strong>{text(language, "Обери дату", "Choose a date")}</strong>
-              <span>{text(language, "Кінотеатри публікують розклад поступово, до 14 днів наперед", "Cinemas publish showtimes gradually, up to 14 days ahead")}</span>
-            </div>
-            <input
-              type="date"
-              min={minDate}
-              max={maxDate}
-              value={customDate}
-              aria-label={text(language, "Дата сеансів", "Showtime date")}
-              onChange={(event) => {
-                if (!event.target.value) return;
-                transitionTo("custom", event.target.value);
-                setCalendarOpen(false);
-              }}
-            />
-          </div>
-        )}
-      </section>
-
-      {nextScreening && !loading && (
-        <section className="next-screening" aria-labelledby="next-screening-title">
-          <div className="next-icon" aria-hidden="true">▶</div>
-          <div className="next-copy">
-            <p className="section-kicker" id="next-screening-title">{text(language, "Найближчий сеанс", "Next showtime")}</p>
-            <p className="next-title">{nextScreening.movie.title}</p>
-            <p className="next-meta">
-              {selection === "weekend" && `${shortWeekday(nextScreening.showtime.date, language)} · `}
-              {nextScreening.screening.shortName} · {languageLabel(nextScreening.screening.languageType, language)}
-            </p>
-          </div>
-          <a
-            className="next-time"
-            href={nextScreening.showtime.bookingUrl}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`${nextScreening.movie.title}, ${nextScreening.showtime.time}${nextScreening.showtime.priceFrom !== undefined ? `, ${priceFromLabel(nextScreening.showtime.priceFrom, language)}` : ""}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
-          >
-            <span className="next-time-main">{nextScreening.showtime.time} <span aria-hidden="true">↗</span></span>
-            {nextScreening.showtime.priceFrom !== undefined && (
-              <span className="next-time-price">{priceFromLabel(nextScreening.showtime.priceFrom, language)}</span>
-            )}
-          </a>
-        </section>
-      )}
-
-      <section className="movie-section" aria-labelledby="schedule-title" aria-busy={loading}>
-        <div className="section-heading">
-          <div>
-            <p className="section-kicker">{dateKicker}</p>
-            <h2 id="schedule-title">{text(language, `${activeLabel} в кіно`, `${activeLabel} at the cinema`)}</h2>
-          </div>
-          {!loading && visibleMovies.length > 0 && (
-            <span className="movie-count">
-              {visibleMovies.length} {movieWord(visibleMovies.length, language)}
-            </span>
-          )}
-        </div>
-
-        {loading ? (
-          <LoadingCards language={language} />
-        ) : error ? (
-          <div className="empty-state error-state" role="alert">
-            <span className="empty-mark" aria-hidden="true">↻</span>
-            <h3>{text(language, "Розклад не оновився", "The schedule did not update")}</h3>
-            <p>{error}</p>
-            <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>{text(language, "Спробувати ще раз", "Try again")}</button>
-          </div>
-        ) : visibleMovies.length > 0 ? (
-          <div className="movie-grid">
-            {visibleMovies.map((movie) => (
-              <MovieCard
-                movie={movie}
-                dateMode={selection === "weekend" ? "weekday" : "none"}
-                collapsible={language === "en"}
-                language={language}
-                city={city}
-                key={movie.id}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="empty-state" role="status">
-            <span className="empty-mark" aria-hidden="true">○</span>
-            <h3>{text(language, "Українських сеансів на цю дату немає", "There are no English-language showtimes on this date")}</h3>
-            <p>{text(language, "Перевірили актуальні розклади кінотеатрів. Спробуй інший день — нові сеанси з’являються поступово.", "We checked the current cinema schedules. Try another day — new showtimes are added gradually.")}</p>
-            <button type="button" onClick={() => transitionTo("tomorrow")}>{text(language, "Показати завтра", "Show tomorrow")}</button>
-          </div>
-        )}
-      </section>
-
-      {!loading && !error && visibleMovies.length > 0 && <PricingNote language={language} />}
-
-      <footer className="footer">
-        <p>
-          <span className={`status-dot ${hasPartialData || error ? "status-dot-warning" : ""}`} aria-hidden="true" />
-          {loading
-            ? text(language, "Оновлюємо живий розклад…", "Updating the live schedule…")
-            : error
-              ? text(language, "Живий розклад тимчасово недоступний", "The live schedule is temporarily unavailable")
-              : `${text(language, "Живий розклад", "Live schedule")} · ${activeProviders.map((provider) => provider.name).join(" + ")}${hasPartialData ? text(language, " · часткові дані", " · partial data") : ""} · ${updatedTime(schedule!.updatedAt, language)}`}
-        </p>
-        <p>{text(language, "Кожна година відкриває офіційне бронювання саме обраного сеансу.", "Every time button opens the official booking page for that exact showtime.")}</p>
-      </footer>
-    </main>
-  );
+  async function importFile(file?: File) {
+    if (!file) return;
+    const items = parseIcsCalendar(await file.text());
+    if (!items.length) { setStatus("error"); setMessage("No upcoming classes were found in this file."); return; }
+    importSchedule(items, items.find(item => item.university)?.university); close();
+  }
+  return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><form className="add-modal import-modal" onSubmit={submit}><div className="modal-heading"><div><p className="section-label">TIMETABLE IMPORT</p><h2>Connect your USOS calendar</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div><p className="modal-copy">Paste your private iCalendar link from USOS. The link is used once; only the imported classes are saved in this browser.</p><label>USOS / ICS calendar URL<input autoFocus type="url" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…/upcoming_ical?…" autoComplete="off"/></label><div className="privacy-note"><Icon name="check" size={15}/><span>We save the timetable, not the private calendar link.</span></div>{status === "error" && <p className="import-error" role="alert">{message} Your university may block direct links; importing the downloaded file always works.</p>}<button className="primary-button" type="submit" disabled={status === "loading"}>{status === "loading" ? "Importing calendar…" : "Import from link"}</button><div className="or-divider"><span>or</span></div><label className="file-import">Import a downloaded .ics file<input type="file" accept=".ics,text/calendar" onChange={event => importFile(event.target.files?.[0])}/></label></form></div>;
 }
 
-function RepertoirePage({
-  language,
-  city,
-  themePreference,
-  onLanguageChange,
-  onCityChange,
-  onThemePreferenceChange,
-}: {
-  language: AudienceLanguage;
-  city: CityId;
-  themePreference: ThemePreference;
-  onLanguageChange: (language: AudienceLanguage) => void;
-  onCityChange: (city: CityId) => void;
-  onThemePreferenceChange: (theme: ThemePreference) => void;
-}) {
-  const [refreshKey, setRefreshKey] = useState(0);
-  const requestKey = `${city}:${language}:${refreshKey}`;
-  const [requestState, setRequestState] = useState<{
-    key: string;
-    schedule: ScheduleResponse | null;
-    error: string | null;
-  }>({ key: "", schedule: null, error: null });
-  const loading = requestState.key !== requestKey;
-  const schedule = loading ? null : requestState.schedule;
-  const error = loading ? null : requestState.error;
-
-  useEffect(() => {
-    document.title = text(
-      language,
-      `Репертуар українською у ${cityLocative(city, language)} — Кінодень`,
-      `English-language repertoire in ${cityLocative(city, language)} — CineDay`,
-    );
-    const controller = new AbortController();
-
-    const query = new URLSearchParams({ language, city });
-    fetch(`/api/repertoire?${query}`, {
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const body = await response.json() as ScheduleResponse | { error?: string };
-        if (!response.ok) {
-          throw new Error(text(language, "Не вдалося оновити весь репертуар.", "The full repertoire could not be updated."));
-        }
-        return body as ScheduleResponse;
-      })
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setRequestState({ key: requestKey, schedule: data, error: null });
-        }
-      })
-      .catch((reason: unknown) => {
-        if (reason instanceof DOMException && reason.name === "AbortError") return;
-        setRequestState({
-          key: requestKey,
-          schedule: null,
-          error: reason instanceof Error ? reason.message : text(language, "Не вдалося оновити весь репертуар.", "The full repertoire could not be updated."),
-        });
-      });
-
-    return () => controller.abort();
-  }, [city, language, requestKey]);
-
-  const movies = schedule?.movies ?? [];
-  const firstDate = schedule?.dates[0];
-  const lastDate = schedule?.dates.at(-1);
-  const periodLabel = firstDate && lastDate
-    ? `${shortDate(fromLocalIso(firstDate), language)} — ${shortDate(fromLocalIso(lastDate), language)}`
-    : text(language, "Найближчі 15 днів", "Next 15 days");
-  const activeProviders = schedule?.providers.filter((provider) => provider.status !== "error") ?? [];
-  const hasPartialData = schedule?.providers.some((provider) => provider.status !== "ok") ?? false;
-
-  return (
-    <main className="site-shell repertoire-page">
-      <SiteHeader
-        activePage="repertoire"
-        language={language}
-        city={city}
-        themePreference={themePreference}
-        onLanguageChange={onLanguageChange}
-        onCityChange={onCityChange}
-        onThemePreferenceChange={onThemePreferenceChange}
-      />
-
-      <section className="intro" id="top">
-        <p className="eyebrow">{text(language, "Весь український репертуар", "All English-language films")}</p>
-        <h1>{text(language, "Усе, що скоро в кіно", "Everything coming to cinemas")}</h1>
-        <p className="intro-copy">
-          {text(
-            language,
-            `Усі вже опубліковані фільми й сеанси українською у ${cityLocative(city, language)} — незалежно від дати та мережі кінотеатрів.`,
-            `Every published English-language film and showtime in ${cityLocative(city, language)}, across dates and cinema chains.`,
-          )}
-        </p>
-      </section>
-
-      <section className="movie-section" aria-labelledby="repertoire-title" aria-busy={loading}>
-        <div className="section-heading repertoire-heading">
-          <div>
-            <p className="section-kicker">{periodLabel}</p>
-            <h2 id="repertoire-title">{text(language, "Повний репертуар", "Full repertoire")}</h2>
-          </div>
-          {!loading && movies.length > 0 && (
-            <span className="movie-count">{movies.length} {movieWord(movies.length, language)}</span>
-          )}
-        </div>
-
-        {loading ? (
-          <LoadingCards language={language} />
-        ) : error ? (
-          <div className="empty-state error-state" role="alert">
-            <span className="empty-mark" aria-hidden="true">↻</span>
-            <h3>{text(language, "Репертуар не оновився", "The repertoire did not update")}</h3>
-            <p>{error}</p>
-            <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>{text(language, "Спробувати ще раз", "Try again")}</button>
-          </div>
-        ) : movies.length > 0 ? (
-          <div className="movie-grid">
-            {movies.map((movie) => <MovieCard movie={movie} dateMode="date" language={language} city={city} collapsible key={movie.id} />)}
-          </div>
-        ) : (
-          <div className="empty-state" role="status">
-            <span className="empty-mark" aria-hidden="true">○</span>
-            <h3>{text(language, "Опублікованих українських сеансів поки немає", "No English-language showtimes have been published yet")}</h3>
-            <p>{text(language, "Кінотеатри додають нові дати поступово. Спробуй оновити репертуар трохи пізніше.", "Cinemas add new dates gradually. Try refreshing the repertoire a little later.")}</p>
-            <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>{text(language, "Оновити", "Refresh")}</button>
-          </div>
-        )}
-      </section>
-
-      {!loading && !error && movies.length > 0 && <PricingNote language={language} />}
-
-      <footer className="footer">
-        <p>
-          <span className={`status-dot ${hasPartialData || error ? "status-dot-warning" : ""}`} aria-hidden="true" />
-          {loading
-            ? text(language, "Збираємо весь живий репертуар…", "Collecting the full live repertoire…")
-            : error
-              ? text(language, "Живий репертуар тимчасово недоступний", "The live repertoire is temporarily unavailable")
-              : `${text(language, "Живий репертуар", "Live repertoire")} · ${activeProviders.map((provider) => provider.name).join(" + ")}${hasPartialData ? text(language, " · часткові дані", " · partial data") : ""} · ${updatedTime(schedule!.updatedAt, language)}`}
-        </p>
-        <p>{text(language, "Показуємо опубліковані сеанси на 14 днів наперед.", "Showing published showtimes up to 14 days ahead.")}</p>
-      </footer>
-    </main>
-  );
+function AddChoiceModal({ close, choose }: { close: () => void; choose: (kind: "deadline" | "class" | "exam" | "pickup") => void }) {
+  const choices = [{kind:"deadline" as const,icon:"flag",title:"Deadline",copy:"Assignment or project due date"},{kind:"class" as const,icon:"book",title:"Class",copy:"Add a class to your timetable"},{kind:"exam" as const,icon:"calendar",title:"Exam",copy:"Schedule an exam or assessment"},{kind:"pickup" as const,icon:"pin",title:"Pickup",copy:"Collect a document or item"}];
+  return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><section className="add-modal add-choice-modal"><div className="modal-heading"><div><p className="section-label">ADD NEW</p><h2>What are you adding?</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div><div className="add-choice-grid">{choices.map(item => <button key={item.kind} onClick={() => choose(item.kind)}><span><Icon name={item.icon}/></span><strong>{item.title}</strong><small>{item.copy}</small></button>)}</div></section></div>;
 }
 
-function FilmDetailPage({
-  movieId,
-  language,
-  city,
-  themePreference,
-  onLanguageChange,
-  onCityChange,
-  onThemePreferenceChange,
-}: {
-  movieId: string;
-  language: AudienceLanguage;
-  city: CityId;
-  themePreference: ThemePreference;
-  onLanguageChange: (language: AudienceLanguage) => void;
-  onCityChange: (city: CityId) => void;
-  onThemePreferenceChange: (theme: ThemePreference) => void;
-}) {
-  const [refreshKey, setRefreshKey] = useState(0);
-  const requestKey = `${city}:${language}:${movieId}:${refreshKey}`;
-  const [requestState, setRequestState] = useState<{
-    key: string;
-    schedule: ScheduleResponse | null;
-    error: string | null;
-  }>({ key: "", schedule: null, error: null });
-  const loading = requestState.key !== requestKey;
-  const schedule = loading ? null : requestState.schedule;
-  const error = loading ? null : requestState.error;
-  const movie = schedule?.movies.find((item) => item.detailId === movieId) ?? null;
-  const canonicalPath = movie ? moviePath(movie, language, city) : window.location.pathname;
+function ScheduleDetailsModal({ item, close, edit, remove }: { item: ScheduleItem; close: () => void; edit: () => void; remove: () => void }) {
+  const manual = item.source === "manual";
+  return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><section className="add-modal schedule-details-modal"><div className="modal-heading"><div><p className="section-label">{manual ? "MANUAL ENTRY" : "IMPORTED FROM USOS"}</p><h2>{item.title}</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div><div className="schedule-detail-list"><div><span>Date</span><strong>{new Date(`${item.date}T12:00:00`).toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long", year:"numeric"})}</strong></div><div><span>Time</span><strong>{item.start}–{item.end}</strong></div><div><span>Type</span><strong>{item.type}</strong></div><div><span>Room</span><strong>{item.room}</strong></div><div><span>Location</span><strong>{item.location || "Not specified"}</strong></div>{item.professor && <div><span>Professor</span><strong>{item.professor}</strong></div>}{item.topic && <div><span>Topic</span><strong>{item.topic}</strong></div>}</div>{manual ? <div className="schedule-detail-actions"><button className="danger-button" onClick={remove}>Delete</button><button className="primary-button" onClick={edit}>Edit entry</button></div> : <p className="read-only-note"><Icon name="check" size={15}/> Imported entries are read-only. Update them by importing your timetable again.</p>}</section></div>;
+}
 
-  useAnalytics({
-    path: canonicalPath,
-    language,
-    city,
-    pageTitle: movie?.title,
-    enabled: Boolean(movie),
+function ManualScheduleModal({ kind, universityLocation, close, save, initial }: { kind: "Class" | "Exam"; universityLocation: string; close: () => void; save: (item: ScheduleItem) => void; initial?: ScheduleItem | null }) {
+  const [title, setTitle] = useState(initial?.title || ""); const [topic, setTopic] = useState(initial?.topic || ""); const [professor, setProfessor] = useState(initial?.professor || ""); const [date, setDate] = useState(initial?.date || localIso(new Date())); const [start, setStart] = useState(initial?.start || "09:00"); const [end, setEnd] = useState(initial?.end || "10:30"); const [room, setRoom] = useState(initial?.room === "Online" ? "" : initial?.room || ""); const [online, setOnline] = useState(initial?.location === "Online");
+  function submit(event: FormEvent) { event.preventDefault(); if (!title.trim()) return; save({id:initial?.id || `manual-${Date.now()}`,date,start,end,title:title.trim(),type:kind,room:online ? "Online" : room.trim() || "Room TBA",location:online ? "Online" : initial?.location || universityLocation,professor:professor.trim(),topic:topic.trim(),source:"manual"}); close(); }
+  return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><form className="add-modal manual-schedule-modal" onSubmit={submit}><div className="modal-heading"><div><p className="section-label">MANUAL {kind.toUpperCase()}</p><h2>{initial ? `Edit ${kind.toLowerCase()}` : `Add ${kind.toLowerCase()}`}</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div><label>{kind} name<input autoFocus required value={title} onChange={event => setTitle(event.target.value)} placeholder={kind === "Exam" ? "e.g. Logistics final exam" : "e.g. Project Management"}/></label><div className="form-grid"><label>Date<input required type="date" value={date} onChange={event => setDate(event.target.value)}/></label><label>Room<input disabled={online} value={room} onChange={event => setRoom(event.target.value)} placeholder="e.g. A5"/></label><label>Starts<input required type="time" value={start} onChange={event => setStart(event.target.value)}/></label><label>Ends<input required type="time" value={end} min={start} onChange={event => setEnd(event.target.value)}/></label></div><label>Professor<input value={professor} onChange={event => setProfessor(event.target.value)} placeholder="Optional"/></label><label>Topic<input value={topic} onChange={event => setTopic(event.target.value)} placeholder="Optional"/></label><button type="button" className={`online-toggle ${online ? "on" : ""}`} onClick={() => setOnline(!online)}><span/><div><strong>Online {kind.toLowerCase()}</strong><small>No campus commute required</small></div></button><button className="primary-button" type="submit">{initial ? "Save changes" : "Add to schedule"}</button></form></div>;
+}
+
+function AddModal({ close, saveItem, initial, defaultKind = "Assignment" }: { close: () => void; saveItem: (item: AddedItem) => void; initial?: AddedItem | null; defaultKind?: string }) {
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+  const [title, setTitle] = useState(initial?.title || ""); const [kind, setKind] = useState(initial?.kind || defaultKind); const [date, setDate] = useState(initial?.date || localIso(tomorrow)); const [time, setTime] = useState(initial?.time || "23:59");
+  function submit(event: FormEvent) { event.preventDefault(); if (!title.trim() || !date) return; saveItem({id: initial?.id || Date.now(), title: title.trim(), kind, date, time, done: initial?.done || false}); close(); }
+  return <div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && close()}><form className="add-modal" onSubmit={submit}><div className="modal-heading"><div><p className="section-label">{initial ? "EDIT ITEM" : "QUICK ADD"}</p><h2>{initial ? "Update item" : defaultKind === "Pickup" ? "Add a pickup" : "Add a deadline"}</h2></div><button type="button" onClick={close} aria-label="Close">×</button></div><label>What do you need to do?<input autoFocus required value={title} onChange={e => setTitle(e.target.value)} placeholder={defaultKind === "Pickup" ? "e.g. Collect student ID" : "e.g. Finish presentation slides"}/></label><div className="form-grid"><label>Type<select value={kind} onChange={e => setKind(e.target.value)}><option>Assignment</option><option>Project</option><option>Pickup</option></select></label><label>Due date<input required type="date" value={date} onChange={e => setDate(e.target.value)}/></label></div><label>Due time<input required type="time" value={time} onChange={e => setTime(e.target.value)}/></label><button className="primary-button deadline-submit" type="submit">{initial ? "Save changes" : "Add item"}</button></form></div>;
+}
+
+function Onboarding({ preferences, save, signOut }: { preferences: Preferences; save: (next: Preferences) => void; signOut: () => void }) {
+  const [draft, setDraft] = useState(preferences);
+  const [locationStatus, setLocationStatus] = useState("");
+  function locate() {
+    if (!window.isSecureContext || !navigator.geolocation) { setLocationStatus("Current location will work after the app is hosted on HTTPS. You can type your address for now."); return; }
+    setLocationStatus("Finding your location…");
+    navigator.geolocation.getCurrentPosition(position => { setDraft(current => ({...current, home:"Current location", homeLat:position.coords.latitude, homeLon:position.coords.longitude})); setLocationStatus("Current location added."); }, () => setLocationStatus("Location permission was not granted."));
+  }
+  function submit(event: FormEvent) { event.preventDefault(); save({...draft, onboardingComplete:true}); }
+  return <main className="onboarding-page"><form className="onboarding-card" onSubmit={submit}><div className="onboarding-top"><div><p className="eyebrow">WELCOME TO CAMPUS</p><h1>Make it yours</h1><p>These details personalize your timetable, commute and daily plan.</p></div><button type="button" onClick={signOut}>Log out</button></div><div className="onboarding-grid"><label>Your name<input autoFocus required value={draft.name} onChange={event => setDraft({...draft,name:event.target.value})} placeholder="e.g. Alex Kowalski"/></label><label>Programme and year<input required value={draft.programme} onChange={event => setDraft({...draft,programme:event.target.value})} placeholder="e.g. Management · Year 2"/></label><label>University name<input required value={draft.university} onChange={event => setDraft({...draft,university:event.target.value})} placeholder="e.g. Vistula University"/></label><label>University address<input required value={draft.universityLocation} onChange={event => setDraft({...draft,universityLocation:event.target.value})} placeholder="e.g. Stokłosy 3, Warszawa"/></label><label className="full-field">Home address<input required value={draft.home} onChange={event => setDraft({...draft,home:event.target.value,homeLat:undefined,homeLon:undefined})} placeholder="Your starting point for weather and commute"/></label></div><button className="location-button" type="button" onClick={locate}><Icon name="pin" size={16}/> Use my current location</button>{locationStatus && <p className="location-status">{locationStatus}</p>}<div className="onboarding-note"><Icon name="check" size={16}/><span>Your information is private to your account. You can change it later in More.</span></div><button className="primary-button" type="submit">Continue to campus</button></form></main>;
+}
+
+function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => void }) {
+  const accountKey = (name: string) => `campus:${userId}:${name}`;
+  const migrationOwnerKey = "campus:legacy-migration-owner";
+  const migrationOwner = localStorage.getItem(migrationOwnerKey);
+  if (!migrationOwner) localStorage.setItem(migrationOwnerKey, userId);
+  if (!migrationOwner || migrationOwner === userId) ["tasks", "added", "schedule", "preferences", "theme", "location-v2"].forEach(name => {
+    const target = accountKey(name); const legacy = `campus:${name}`;
+    if (localStorage.getItem(target) === null && localStorage.getItem(legacy) !== null) localStorage.setItem(target, localStorage.getItem(legacy)!);
   });
-
+  const [view, setView] = useState<View>("today");
+  const [addMode, setAddMode] = useState<AddMode>(null);
+  const [editingItem, setEditingItem] = useState<AddedItem | null>(null);
+  const [selectedScheduleItem, setSelectedScheduleItem] = useState<ScheduleItem | null>(null);
+  const [editingScheduleItem, setEditingScheduleItem] = useState<ScheduleItem | null>(null);
+  const [showImport, setShowImport] = useState(false);
+  const [settingsPanel, setSettingsPanel] = useState<SettingsPanel>(null);
+  const [tasks, setTasks] = useState<Task[]>(() => { try { const saved = JSON.parse(localStorage.getItem(accountKey("tasks")) || "[]"); return Array.isArray(saved) ? saved.filter(task => !sampleTaskTitles.has(task.title)) : initialTasks; } catch { return initialTasks; } });
+  const [added, setAdded] = useState<AddedItem[]>(() => { try { const saved = JSON.parse(localStorage.getItem(accountKey("added")) || "[]"); return Array.isArray(saved) ? saved.filter(item => !sampleAddedTitles.has(item.title)) : []; } catch { return []; } });
+  const [schedule, setSchedule] = useState<ScheduleItem[]>(() => { try { return JSON.parse(localStorage.getItem(accountKey("schedule")) || "[]"); } catch { return []; } });
+  const [preferences, setPreferences] = useState<Preferences>(() => { const defaults: Preferences = { name: "", programme: "", home: "", university: "", universityLocation: "", passStart: "", passDays: "30", passPrice: "", leaveAlerts: true, deadlineAlerts: true, tomorrowOverview: true, onboardingComplete: false }; try { return {...defaults, ...JSON.parse(localStorage.getItem(accountKey("preferences")) || "{}")}; } catch { return defaults; } });
+  const [weather, setWeather] = useState<WeatherInfo | null>(null);
+  const [checklist, setChecklist] = useState<Record<string, boolean>>({ laptop: true, assignment: false, umbrella: false, bottle: true });
+  const [dark, setDark] = useState(() => localStorage.getItem(accountKey("theme")) === "dark");
+  const [cloudReady, setCloudReady] = useState(false);
+  const doneCount = useMemo(() => tasks.filter(task => task.done).length, [tasks]);
+  const deadlineTasks = useMemo<Task[]>(() => [...tasks, ...added.map(item => { const meta = deadlineMeta(item.date, item.time); return {id:item.id, title:item.title, course:item.kind, due:meta.label, tone:meta.tone, sortAt:meta.sortAt, done:Boolean(item.done)}; })].filter(item => !item.done).sort((a, b) => (a.sortAt ?? Number.MAX_SAFE_INTEGER) - (b.sortAt ?? Number.MAX_SAFE_INTEGER)).slice(0, 3), [tasks, added]);
+  useEffect(() => {
+    let active = true;
+    supabase.from("user_app_state").select("tasks,added,schedule,preferences").eq("user_id", userId).maybeSingle().then(({ data, error }) => {
+      if (!active) return;
+      if (error) { console.warn("Cloud sync is waiting for the Supabase schema.", error.message); return; }
+      if (data) {
+        setTasks(Array.isArray(data.tasks) ? data.tasks as unknown as Task[] : []);
+        setAdded(Array.isArray(data.added) ? data.added as unknown as AddedItem[] : []);
+        setSchedule(Array.isArray(data.schedule) ? data.schedule as unknown as ScheduleItem[] : []);
+        if (data.preferences && typeof data.preferences === "object") setPreferences(current => ({...current, ...data.preferences as Partial<Preferences>}));
+      }
+      setCloudReady(true);
+    });
+    return () => { active = false; };
+  }, [userId]);
+  useEffect(() => {
+    if (!cloudReady) return;
+    const timer = window.setTimeout(() => { supabase.from("user_app_state").upsert({user_id:userId, tasks, added, schedule, preferences, updated_at:new Date().toISOString()}).then(({ error }) => { if (error) console.warn("Cloud sync failed.", error.message); }); }, 500);
+    return () => window.clearTimeout(timer);
+  }, [cloudReady, userId, tasks, added, schedule, preferences]);
+  useEffect(() => { localStorage.setItem(accountKey("tasks"), JSON.stringify(tasks)); }, [tasks]);
+  useEffect(() => { localStorage.setItem(accountKey("added"), JSON.stringify(added)); }, [added]);
+  useEffect(() => { localStorage.setItem(accountKey("schedule"), JSON.stringify(schedule)); }, [schedule]);
+  useEffect(() => { localStorage.setItem(accountKey("preferences"), JSON.stringify(preferences)); }, [preferences]);
   useEffect(() => {
     const controller = new AbortController();
-    const query = new URLSearchParams({ language, city });
-    fetch(`/api/repertoire?${query}`, {
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const body = await response.json() as ScheduleResponse | { error?: string };
-        if (!response.ok) {
-          throw new Error(text(language, "Не вдалося завантажити інформацію про фільм.", "The film details could not be loaded."));
-        }
-        return body as ScheduleResponse;
-      })
-      .then((data) => {
-        if (!controller.signal.aborted) setRequestState({ key: requestKey, schedule: data, error: null });
-      })
-      .catch((reason: unknown) => {
-        if (reason instanceof DOMException && reason.name === "AbortError") return;
-        setRequestState({
-          key: requestKey,
-          schedule: null,
-          error: reason instanceof Error ? reason.message : text(language, "Не вдалося завантажити інформацію про фільм.", "The film details could not be loaded."),
-        });
-      });
-
+    const latitude = preferences.homeLat ?? 52.2297;
+    const longitude = preferences.homeLon ?? 21.0122;
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,precipitation,weather_code&timezone=auto`, {signal: controller.signal}).then(response => response.ok ? response.json() : Promise.reject(new Error("Weather unavailable"))).then(data => setWeather({temperature:data.current.temperature_2m, precipitation:data.current.precipitation, code:data.current.weather_code, location:preferences.home})).catch(error => { if (error.name !== "AbortError") setWeather(null); });
     return () => controller.abort();
-  }, [city, language, movieId, requestKey]);
-
-  useEffect(() => {
-    if (!movie) return;
-    const metadata = movieMetadata(movie, language, city);
-    const canonicalUrl = `${window.location.origin}${metadata.path}`;
-    const { description, title } = metadata;
-    document.title = title;
-    setMetaContent("name", "description", description);
-    setMetaContent("property", "og:type", "video.movie");
-    setMetaContent("property", "og:title", title);
-    setMetaContent("property", "og:description", description);
-    setMetaContent("property", "og:image", movie.posterUrl);
-    setMetaContent("property", "og:url", canonicalUrl);
-    setMetaContent("name", "twitter:title", title);
-    setMetaContent("name", "twitter:description", description);
-    setMetaContent("name", "twitter:image", movie.posterUrl);
-    setMetaContent("name", "twitter:card", movie.posterUrl ? "summary_large_image" : "summary");
-    setCanonicalLink(canonicalUrl);
-    if (window.location.pathname !== metadata.path) {
-      window.history.replaceState(null, "", `${metadata.path}${window.location.search}${window.location.hash}`);
-    }
-  }, [city, language, movie]);
-
-  const dateGroups = useMemo(() => {
-    if (!movie) return [];
-    const groups = new Map<string, Array<{
-      screening: Movie["screenings"][number];
-      showtimes: Movie["screenings"][number]["showtimes"];
-    }>>();
-
-    for (const screening of movie.screenings) {
-      const byDate = new Map<string, Movie["screenings"][number]["showtimes"]>();
-      for (const showtime of screening.showtimes) {
-        const current = byDate.get(showtime.date) ?? [];
-        current.push(showtime);
-        byDate.set(showtime.date, current);
-      }
-      for (const [date, showtimes] of byDate) {
-        const current = groups.get(date) ?? [];
-        current.push({ screening, showtimes: showtimes.sort((a, b) => a.startsAt.localeCompare(b.startsAt)) });
-        groups.set(date, current);
-      }
-    }
-
-    return [...groups.entries()]
-      .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-      .map(([date, screenings]) => ({ date, screenings }));
-  }, [movie]);
-
-  const shellHeader = (
-    <SiteHeader
-      activePage="repertoire"
-      language={language}
-      city={city}
-      themePreference={themePreference}
-      onLanguageChange={onLanguageChange}
-      onCityChange={onCityChange}
-      onThemePreferenceChange={onThemePreferenceChange}
-    />
-  );
-
-  if (loading) {
-    return (
-      <main className="site-shell film-detail-page">
-        {shellHeader}
-        <div className="film-back-row"><a href="/repertuar">← {text(language, "До репертуару", "Back to repertoire")}</a></div>
-        <section className="film-detail-loading" aria-live="polite">
-          <Skeleton height={520} borderRadius={0} baseColor="#171714" highlightColor="#24241f" />
-          <div>
-            <Skeleton width="30%" height={13} baseColor="#1d1d19" highlightColor="#2a2a24" />
-            <Skeleton width="86%" height={72} baseColor="#1d1d19" highlightColor="#2a2a24" />
-            <Skeleton count={4} height={13} baseColor="#1d1d19" highlightColor="#2a2a24" />
-          </div>
-        </section>
-      </main>
-    );
-  }
-
-  if (error || !movie) {
-    return (
-      <main className="site-shell film-detail-page">
-        {shellHeader}
-        <div className="film-back-row"><a href="/repertuar">← {text(language, "До репертуару", "Back to repertoire")}</a></div>
-        <div className="empty-state error-state" role="alert">
-          <span className="empty-mark" aria-hidden="true">{error ? "↻" : "○"}</span>
-          <h1>{error
-            ? text(language, "Сторінка не завантажилась", "The page did not load")
-            : text(language, "Цього фільму зараз немає в обраному репертуарі", "This film is not currently in the selected repertoire")}</h1>
-          <p>{error ?? text(language, "Спробуй змінити місто чи мову або повернися до повного репертуару.", "Try another city or language, or return to the full repertoire.")}</p>
-          {error
-            ? <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>{text(language, "Спробувати ще раз", "Try again")}</button>
-            : <a className="empty-state-link" href="/repertuar">{text(language, "Відкрити репертуар", "Open repertoire")}</a>}
-        </div>
-      </main>
-    );
-  }
-
-  const providers = [...new Set(movie.screenings.map((screening) => screening.provider))];
-  const showtimeCount = movie.screenings.reduce((total, screening) => total + screening.showtimes.length, 0);
-  const cinemaCount = new Set(movie.screenings.map((screening) => screening.cinema)).size;
-  const prices = movie.screenings
-    .flatMap((screening) => screening.showtimes)
-    .flatMap((showtime) => showtime.priceFrom === undefined ? [] : [showtime.priceFrom]);
-  const lowestPrice = prices.length > 0 ? Math.min(...prices) : undefined;
-  const description = movieDescription(movie, language);
-
-  return (
-    <main className="site-shell film-detail-page">
-      {shellHeader}
-      <div className="film-back-row"><a href="/repertuar">← {text(language, "До репертуару", "Back to repertoire")}</a></div>
-
-      <article className="film-hero">
-        <MovieArtwork movie={movie} language={language} className="film-detail-artwork" />
-        <div className="film-hero-copy">
-          <div className="provider-badges" aria-label={text(language, "Мережі кінотеатрів", "Cinema chains")}>
-            {providers.map((provider) => <span className="provider-badge" data-provider={provider} key={provider}>{provider}</span>)}
-          </div>
-          <p className="section-kicker">{text(language, `Кіно українською у ${cityLocative(city, language)}`, `Films in English in ${cityLocative(city, language)}`)}</p>
-          <h1>{movie.title}</h1>
-          <p className="film-meta">{movie.genre} <span>·</span> {movie.runtime}</p>
-          <div className="film-description-block">
-            <h2>{text(language, "Про фільм", "About the film")}</h2>
-            <p>{description}</p>
-          </div>
-          <dl className="film-facts">
-            <div><dt>{text(language, "Сеанси", "Showtimes")}</dt><dd>{showtimeCount}</dd></div>
-            <div><dt>{text(language, "Кінотеатри", "Cinemas")}</dt><dd>{cinemaCount}</dd></div>
-            <div><dt>{text(language, "Квитки", "Tickets")}</dt><dd>{lowestPrice === undefined ? "—" : priceFromLabel(lowestPrice, language)}</dd></div>
-          </dl>
-        </div>
-      </article>
-
-      <section className="film-showtimes-section" aria-labelledby="film-showtimes-title">
-        <div className="section-heading">
-          <div>
-            <p className="section-kicker">{text(language, "Найближчі 15 днів", "Next 15 days")}</p>
-            <h2 id="film-showtimes-title">{text(language, "Усі сеанси", "All showtimes")}</h2>
-          </div>
-          <span className="movie-count">{showtimeCount} {sessionWord(showtimeCount, language)}</span>
-        </div>
-
-        <div className="film-date-list">
-          {dateGroups.map(({ date, screenings }) => (
-            <section className="film-date-group" key={date}>
-              <header>
-                <p>{shortWeekday(date, language)}</p>
-                <h3>{longDate(fromLocalIso(date), language)}</h3>
-              </header>
-              <div className="film-date-cinemas">
-                {screenings.map(({ screening, showtimes }) => (
-                  <div className="film-cinema-row" key={`${date}-${screening.provider}-${screening.cinema}-${screening.languageType}`}>
-                    <div className="film-cinema-copy">
-                      <span className="provider-badge" data-provider={screening.provider}>{screening.provider}</span>
-                      <h4>{screening.cinema}</h4>
-                      <p>{screening.address}</p>
-                      <span className="language-badge">{languageLabel(screening.languageType, language)}</span>
-                    </div>
-                    <div className="showtimes" aria-label={`${text(language, "Сеанси", "Showtimes at")} ${screening.cinema}`}>
-                      {showtimes.map((showtime) => (
-                        <a
-                          href={showtime.bookingUrl}
-                          key={showtime.sessionId}
-                          target="_blank"
-                          rel="noreferrer"
-                          aria-label={`${movie.title}, ${screening.cinema}, ${showtime.time}${showtime.priceFrom !== undefined ? `, ${priceFromLabel(showtime.priceFrom, language)}` : ""}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
-                        >
-                          <span className="showtime-main"><span>{showtime.time}</span></span>
-                          {showtime.priceFrom !== undefined && <span className="showtime-price">{priceFromLabel(showtime.priceFrom, language)}</span>}
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-      </section>
-
-      <PricingNote language={language} />
-      <footer className="footer">
-        <p><span className="status-dot" aria-hidden="true" />{text(language, "Живий репертуар", "Live repertoire")} · {updatedTime(schedule!.updatedAt, language)}</p>
-        <p>{text(language, "Кожна година відкриває офіційне бронювання саме обраного сеансу.", "Every time button opens the official booking page for that exact showtime.")}</p>
-      </footer>
-    </main>
-  );
+  }, [preferences.home, preferences.homeLat, preferences.homeLon]);
+  useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; localStorage.setItem(accountKey("theme"), dark ? "dark" : "light"); }, [dark]);
+  if (!cloudReady) return <main className="auth-page"><div className="auth-loading">Loading your campus…</div></main>;
+  if (!preferences.onboardingComplete) return <Onboarding preferences={preferences} save={setPreferences} signOut={onSignOut}/>;
+  function navigate(next: View) { setView(next); window.scrollTo({top: 0, behavior: "smooth"}); }
+  const toggleTask = (id: number) => setTasks(items => items.map(item => item.id === id ? {...item, done: !item.done} : item));
+  const toggleAdded = (id: number) => setAdded(items => items.map(item => item.id === id ? {...item, done: !item.done} : item));
+  const toggleDeadline = (id: number) => { toggleTask(id); toggleAdded(id); };
+  return <div className="app-shell">
+    <aside className="sidebar"><button className="brand" onClick={() => navigate("today")} aria-label="Campus home"><span><Icon name="book" size={19}/></span><strong>campus</strong></button><nav><NavButton active={view === "today"} icon="sun" label="Today" onClick={() => navigate("today")}/><NavButton active={view === "schedule"} icon="calendar" label="Schedule" onClick={() => navigate("schedule")}/><button className="add-button" onClick={() => setAddMode("choose")}><Icon name="plus"/><span>Add new</span></button><NavButton active={view === "deadlines"} icon="flag" label="Deadlines" onClick={() => navigate("deadlines")}/><NavButton active={view === "more"} icon="grid" label="More" onClick={() => navigate("more")}/></nav><div className="semester-card"><span>SEMESTER PROGRESS</span><div><i style={{width:"38%"}}/></div><p><b>Week 5</b> of 13</p></div><button className="sidebar-profile" onClick={() => navigate("more")}><span>{preferences.name.split(" ").map(word => word[0]).join("").slice(0,2).toUpperCase()}</span><div><strong>{preferences.name.split(" ")[0]}</strong><small>{doneCount ? `${doneCount} task${doneCount > 1 ? "s" : ""} done` : preferences.programme}</small></div><Icon name="chevron" size={15}/></button></aside>
+    <main className="main-content"><header className="mobile-header"><button className="brand" onClick={() => navigate("today")}><span><Icon name="book" size={18}/></span><strong>campus</strong></button><button className="avatar-button" onClick={() => navigate("more")}>{preferences.name.split(" ").map(word => word[0]).join("").slice(0,2).toUpperCase()}</button></header>{view === "today" && <TodayView tasks={deadlineTasks} toggleTask={toggleDeadline} checklist={checklist} toggleChecklist={key => setChecklist(items => ({...items, [key]: !items[key]}))} goSchedule={() => navigate("schedule")} goDeadlines={() => navigate("deadlines")} openPanel={setSettingsPanel} schedule={schedule} preferences={preferences} weather={weather}/>} {view === "schedule" && <ScheduleView schedule={schedule} preferences={preferences} openImport={() => setShowImport(true)} openItem={setSelectedScheduleItem}/>} {view === "deadlines" && <DeadlinesView tasks={tasks} toggleTask={toggleTask} added={added} toggleAdded={toggleAdded} deleteAdded={id => setAdded(items => items.filter(item => item.id !== id))} editAdded={item => { setEditingItem(item); setAddMode(null); }} openAdd={() => setAddMode("deadline")}/>} {view === "more" && <MoreView dark={dark} setDark={setDark} preferences={preferences} hasSchedule={schedule.length > 0} openImport={() => setShowImport(true)} openPanel={setSettingsPanel} onSignOut={onSignOut}/>}<footer>Campus Companion · Built for busy student days</footer></main>
+    <nav className="bottom-nav"><NavButton active={view === "today"} icon="sun" label="Today" onClick={() => navigate("today")}/><NavButton active={view === "schedule"} icon="calendar" label="Schedule" onClick={() => navigate("schedule")}/><button className="mobile-add" onClick={() => setAddMode("choose")} aria-label="Add new"><Icon name="plus" size={25}/></button><NavButton active={view === "deadlines"} icon="flag" label="Deadlines" onClick={() => navigate("deadlines")}/><NavButton active={view === "more"} icon="grid" label="More" onClick={() => navigate("more")}/></nav>
+    {addMode === "choose" && <AddChoiceModal close={() => setAddMode(null)} choose={setAddMode}/>}
+    {(addMode === "deadline" || addMode === "pickup" || editingItem) && <AddModal initial={editingItem} defaultKind={addMode === "pickup" ? "Pickup" : "Assignment"} close={() => { setAddMode(null); setEditingItem(null); }} saveItem={item => setAdded(items => editingItem ? items.map(existing => existing.id === item.id ? item : existing) : [item, ...items])}/>}
+    {selectedScheduleItem && <ScheduleDetailsModal item={selectedScheduleItem} close={() => setSelectedScheduleItem(null)} edit={() => { setEditingScheduleItem(selectedScheduleItem); setSelectedScheduleItem(null); }} remove={() => { if (window.confirm(`Delete ${selectedScheduleItem.title}?`)) { setSchedule(items => items.filter(item => item.id !== selectedScheduleItem.id)); setSelectedScheduleItem(null); } }}/>}
+    {(addMode === "class" || addMode === "exam" || editingScheduleItem) && <ManualScheduleModal initial={editingScheduleItem} kind={editingScheduleItem?.type.toLowerCase() === "exam" || addMode === "exam" ? "Exam" : "Class"} universityLocation={preferences.universityLocation} close={() => { setAddMode(null); setEditingScheduleItem(null); }} save={item => { setSchedule(items => (editingScheduleItem ? items.map(existing => existing.id === item.id ? item : existing) : [...items, item]).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`))); setView("schedule"); }}/>}
+    {showImport && <ImportScheduleModal close={() => setShowImport(false)} importSchedule={(items, university) => { setSchedule(items); if (university) setPreferences(current => ({...current, university})); setView("schedule"); }}/>}
+    {settingsPanel && <SettingsPanelModal panel={settingsPanel} preferences={preferences} close={() => setSettingsPanel(null)} save={setPreferences}/>}
+  </div>;
 }
 
 export function CineDayApp() {
-  const [language, setLanguage] = useState<AudienceLanguage>(readLanguage);
-  const [city, setCity] = useState<CityId>(readCity);
-  const [themePreference, setThemePreference] = useState<ThemePreference>(readThemePreference);
-  const path = window.location.pathname.replace(/\/+$/, "") || "/";
-  const filmRoute = useMemo(() => parseFilmPath(path), [path]);
-
-  useAnalytics({ path, language, city, enabled: !filmRoute && path !== "/admin" });
-
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
-    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
-    document.documentElement.lang = language;
-  }, [language]);
-
-  useEffect(() => {
-    window.localStorage.setItem(CITY_STORAGE_KEY, city);
-  }, [city]);
-
-  useEffect(() => {
-    if (path === "/admin" || filmRoute) return;
-    const isRepertoire = path === "/repertuar";
-    const title = language === "uk"
-      ? `${isRepertoire ? "Репертуар українською" : "Кіно українською сьогодні"} у ${cityLocative(city, language)} — Кінодень`
-      : `${isRepertoire ? "English-language cinema repertoire" : "English-language cinema today"} in ${cityName(city, language)} — CineDay`;
-    const description = language === "uk"
-      ? `Актуальні фільми та сеанси українською у кінотеатрах ${cityLocative(city, language)} з переходом до офіційного бронювання.`
-      : `Current English-language films and showtimes in ${cityName(city, language)}, with direct links to official booking.`;
-    const canonicalPath = isRepertoire ? "/repertuar" : "/";
-    const canonicalUrl = `${window.location.origin}${canonicalPath}`;
-    const socialImage = `${window.location.origin}/og-pastel.png`;
-    document.title = title;
-    setMetaContent("name", "description", description);
-    setMetaContent("property", "og:type", "website");
-    setMetaContent("property", "og:locale", language === "uk" ? "uk_UA" : "en_GB");
-    setMetaContent("property", "og:title", title);
-    setMetaContent("property", "og:description", description);
-    setMetaContent("property", "og:url", canonicalUrl);
-    setMetaContent("property", "og:image", socialImage);
-    setMetaContent("name", "twitter:title", title);
-    setMetaContent("name", "twitter:description", description);
-    setMetaContent("name", "twitter:image", socialImage);
-    setMetaContent("name", "twitter:card", "summary_large_image");
-    setCanonicalLink(canonicalUrl);
-  }, [city, filmRoute, language, path]);
-
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const applyTheme = () => {
-      const resolved = themePreference === "system"
-        ? (media.matches ? "dark" : "light")
-        : themePreference;
-      document.documentElement.dataset.theme = resolved;
-      document.documentElement.dataset.themePreference = themePreference;
-      document.documentElement.style.colorScheme = resolved;
-      const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-      if (themeColor) themeColor.content = resolved === "dark" ? "#0f1b29" : "#edf3f8";
-    };
-
-    window.localStorage.setItem(THEME_STORAGE_KEY, themePreference);
-    applyTheme();
-    if (themePreference === "system") media.addEventListener("change", applyTheme);
-    return () => media.removeEventListener("change", applyTheme);
-  }, [themePreference]);
-
-  if (path === "/admin") return <AdminPage />;
-
-  if (filmRoute) {
-    return (
-      <FilmDetailPage
-        movieId={filmRoute.movieId}
-        language={language}
-        city={city}
-        themePreference={themePreference}
-        onLanguageChange={setLanguage}
-        onCityChange={setCity}
-        onThemePreferenceChange={setThemePreference}
-      />
-    );
-  }
-
-  return path === "/repertuar"
-    ? <RepertoirePage language={language} city={city} themePreference={themePreference} onLanguageChange={setLanguage} onCityChange={setCity} onThemePreferenceChange={setThemePreference} />
-    : <SchedulePage language={language} city={city} themePreference={themePreference} onLanguageChange={setLanguage} onCityChange={setCity} onThemePreferenceChange={setThemePreference} />;
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setLoading(false); });
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => { setSession(nextSession); setLoading(false); });
+    return () => data.subscription.unsubscribe();
+  }, []);
+  if (loading) return <main className="auth-page"><div className="auth-loading">Loading campus…</div></main>;
+  if (!session) return <AuthScreen/>;
+  return <CampusApp userId={session.user.id} onSignOut={() => supabase.auth.signOut()}/>;
 }

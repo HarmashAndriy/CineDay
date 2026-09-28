@@ -1,39 +1,31 @@
-# Кінодень
+# Campus Companion
 
-Mobile-first сайт для пошуку кіносеансів українською та англійською мовами у Варшаві й Кракові.
+A mobile-first student planning prototype that brings classes, deadlines, commute timing, preparation and daily logistics into one calm Today view.
 
-## Що вже є
+## Included in this prototype
 
-- швидкий вибір `Сьогодні / Завтра / Вихідні`;
-- календар зі збереженням обраної дати;
-- перемикач `UA / EN`, який змінює інтерфейс і мову сеансів;
-- найближчий доступний сеанс;
-- фільми, згруповані за кінотеатрами;
-- локалізовані позначки дубляжу, субтитрів та оригінальної доріжки;
-- живі розклади Cinema City, Multikino та Helios Blue City;
-- окрема сторінка повного репертуару на 14 днів наперед;
-- кожен час веде до бронювання конкретного сеансу;
-- стани завантаження і відсутного розкладу;
-- адаптивний дизайн для iPhone та десктопа;
-- Netlify Function для безпечного агрегування розкладів;
-- готова конфігурація Netlify.
+- Today dashboard with next class, leave time, weather and packing context
+- Daily timeline and between-class go-home calculation
+- Weekly schedule
+- USOS/iCalendar import from a private link or downloaded `.ics` file
+- Interactive deadlines and preparation checklist
+- Quick-add flow for assignments, exams, classes, projects and pickups
+- Transport pass, timetable import and notification settings
+- Light and dark themes
+- Responsive desktop and mobile layouts
+- Device-local persistence for tasks and preferences
 
-## Запуск
+## Run locally
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-Перевірка фінальної збірки:
+Create a production build with:
 
 ```bash
 pnpm build
-pnpm test
 ```
 
-## Дані та Netlify
-
-Серверний адаптер бере публічні розклади з офіційних сервісів Cinema City, Multikino та Helios, залишає сеанси обраною мовою й перевіряє домен кожного booking URL. Демонстраційних сеансів у бойовому інтерфейсі немає.
-
-Досить під’єднати Git-репозиторій до Netlify. Команда збірки, функції `/api/schedule` та `/api/repertoire`, папка публікації, SPA-перенаправлення і базові захисні заголовки вже описані у `netlify.toml`.
+This is a frontend product prototype. Timetable import is functional and stored on-device; routing, live weather, notifications, accounts and cloud sync are currently represented as product states rather than connected services.
