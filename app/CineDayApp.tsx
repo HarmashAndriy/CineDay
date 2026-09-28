@@ -5,6 +5,7 @@ import type { Session } from "@supabase/supabase-js";
 import { AuthScreen } from "./AuthScreen";
 import { supabase } from "./supabase";
 import { Language, LanguageProvider, useI18n } from "./i18n";
+import { CampusReminder, collectDueReminders } from "./reminders";
 
 type View = "today" | "schedule" | "deadlines" | "more";
 type AddMode = "choose" | "deadline" | "class" | "exam" | "pickup" | null;
@@ -14,6 +15,7 @@ type ScheduleItem = { id: string; date: string; start: string; end: string; titl
 type SettingsPanel = "profile" | "locations" | "transport" | "notifications" | "class" | "route" | "project" | null;
 type Preferences = { name: string; programme: string; home: string; university: string; universityLocation: string; homeLat?: number; homeLon?: number; passStart: string; passDays: string; passPrice: string; leaveAlerts: boolean; deadlineAlerts: boolean; tomorrowOverview: boolean; onboardingComplete?: boolean; language?: Language };
 type WeatherInfo = { temperature: number; code: number; precipitation: number; location: string };
+type DeviceNotificationState = NotificationPermission | "unsupported";
 
 const initialTasks: Task[] = [];
 const sampleTaskTitles = new Set(["Submit risk register", "Read chapters 4–5", "Prepare research outline"]);
@@ -141,6 +143,18 @@ function weatherDescription(code: number, precipitation: number) {
   return "Current conditions";
 }
 
+async function showDeviceNotification(reminder: Pick<CampusReminder, "id" | "title" | "body" | "view">) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const options: NotificationOptions = { body: reminder.body, icon: "/icon-192.png", badge: "/icon-192.png", tag: reminder.id, data: { url: `/?view=${reminder.view}` } };
+  try {
+    const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
+    if (registration) await registration.showNotification(reminder.title, options);
+    else new Notification(reminder.title, options);
+  } catch (error) {
+    console.warn("Device notification could not be displayed.", error);
+  }
+}
+
 function TodayView({ tasks, toggleTask, checklist, toggleChecklist, goSchedule, goDeadlines, openPanel, schedule, preferences, weather }: { tasks: Task[]; toggleTask: (id: number) => void; checklist: Record<string, boolean>; toggleChecklist: (key: string) => void; goSchedule: () => void; goDeadlines: () => void; openPanel: (panel: SettingsPanel) => void; schedule: ScheduleItem[]; preferences: Preferences; weather: WeatherInfo | null }) {
   const { language, t } = useI18n();
   const locale = language === "uk" ? "uk-UA" : language === "pl" ? "pl-PL" : "en-GB";
@@ -234,7 +248,8 @@ function MoreView({ dark, setDark, preferences, hasSchedule, openImport, openPan
   return <section className="page-view"><div className="page-heading"><p className="eyebrow">YOUR SPACE</p><h1>{t("More")}</h1><p>{t("Settings and services that power your daily plan.")}</p></div><div className="more-layout"><section className="profile-card panel"><div className="profile-avatar">{initials}</div><div><h3>{preferences.name}</h3><p>{preferences.programme}</p></div><button onClick={() => openPanel("profile")}>{t("Edit profile")}</button></section><section className="settings-list panel">{items.map(item => <button key={item.title} onClick={item.action}><span className="setting-icon"><Icon name={item.icon}/></span><span><strong>{item.title}</strong><small>{item.copy}</small></span><Icon name="chevron" size={17}/></button>)}<div className="language-row"><span className="setting-icon"><Icon name="globe"/></span><span><strong>{t("Language")}</strong><small>English · Українська · Polski</small></span><div className="language-switch">{(["en","uk","pl"] as const).map(code => <button className={language === code ? "active" : ""} key={code} onClick={() => changeLanguage(code)}>{code.toUpperCase()}</button>)}</div></div><div className="theme-row"><span className="setting-icon"><Icon name="moon"/></span><span><strong>{t("Dark mode")}</strong><small>{t("Reduce glare in the evening")}</small></span><button className={`switch ${dark ? "on" : ""}`} onClick={() => setDark(!dark)} aria-pressed={dark}><i/></button></div></section></div></section>;
 }
 
-function SettingsPanelModal({ panel, preferences, close, save }: { panel: Exclude<SettingsPanel, null>; preferences: Preferences; close: () => void; save: (next: Preferences) => void }) {
+function SettingsPanelModal({ panel, preferences, notificationPermission, requestNotificationPermission, sendTestNotification, close, save }: { panel: Exclude<SettingsPanel, null>; preferences: Preferences; notificationPermission: DeviceNotificationState; requestNotificationPermission: () => Promise<void>; sendTestNotification: () => void; close: () => void; save: (next: Preferences) => void }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(preferences);
   const [locationStatus, setLocationStatus] = useState("");
   const locationSecure = window.isSecureContext;
@@ -258,8 +273,8 @@ function SettingsPanelModal({ panel, preferences, close, save }: { panel: Exclud
     {panel === "profile" && <><label>Name<input value={draft.name} onChange={event => setDraft({...draft, name: event.target.value})}/></label><label>Programme and year<input value={draft.programme} onChange={event => setDraft({...draft, programme: event.target.value})}/></label></>}
     {panel === "locations" && <><label>Home location<input value={draft.home} onChange={event => setDraft({...draft, home: event.target.value})}/></label><button className="location-button" type="button" onClick={useCurrentLocation}><Icon name="pin" size={16}/> {locationSecure ? "Use current location" : "Current location requires HTTPS"}</button>{locationStatus && <p className="location-status">{locationStatus}</p>}<div className="form-grid coordinate-grid"><label>Latitude<input type="number" step="any" value={draft.homeLat ?? ""} onChange={event => setDraft({...draft, homeLat: event.target.value ? Number(event.target.value) : undefined})}/></label><label>Longitude<input type="number" step="any" value={draft.homeLon ?? ""} onChange={event => setDraft({...draft, homeLon: event.target.value ? Number(event.target.value) : undefined})}/></label></div><label>University location<input value={draft.universityLocation} onChange={event => setDraft({...draft, universityLocation: event.target.value})}/></label><p className="modal-copy settings-help">Used for local weather, live transit directions, leave times and gap planning.</p></>}
     {panel === "transport" && <><label>Activation date<input type="date" value={draft.passStart} onChange={event => setDraft({...draft, passStart: event.target.value})}/></label><div className="form-grid"><label>Duration<select value={draft.passDays} onChange={event => setDraft({...draft, passDays: event.target.value})}><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></label><label>Price (zł)<input type="number" min="0" value={draft.passPrice} onChange={event => setDraft({...draft, passPrice: event.target.value})}/></label></div>{draft.passStart && <p className="pass-result">Renewal due <strong>{new Date(new Date(draft.passStart).getTime() + Number(draft.passDays) * 86400000).toLocaleDateString("en-GB", {day:"numeric", month:"long", year:"numeric"})}</strong></p>}</>}
-    {panel === "notifications" && <div className="notification-options">{[["leaveAlerts","Leave-time alerts","Know when to head out"],["deadlineAlerts","Deadline reminders","One day and two hours before"],["tomorrowOverview","Tomorrow overview","Every evening at 20:00"]].map(([key,title,copy]) => <button type="button" key={key} onClick={() => setDraft({...draft, [key]: !draft[key as keyof Preferences]})}><span><strong>{title}</strong><small>{copy}</small></span><i className={`switch ${draft[key as keyof Preferences] ? "on" : ""}`}><b/></i></button>)}</div>}
-    <button className="primary-button" type="submit">Save changes</button>
+    {panel === "notifications" && <><div className={`notification-permission-card ${notificationPermission}`}><span><Icon name="settings" size={19}/></span><div><strong>{t(notificationPermission === "granted" ? "Device alerts are enabled" : notificationPermission === "denied" ? "Device alerts are blocked" : notificationPermission === "unsupported" ? "Device alerts are unavailable" : "Enable device alerts")}</strong><small>{t(notificationPermission === "granted" ? "Campus can show reminders on this device while the app is active." : notificationPermission === "denied" ? "Allow notifications for Campus in your browser or phone settings." : notificationPermission === "unsupported" ? "You will still see reminders inside Campus." : "Allow Campus to show deadline, leave-time and tomorrow reminders.")}</small></div>{notificationPermission === "default" && <button type="button" onClick={requestNotificationPermission}>{t("Enable")}</button>}{notificationPermission === "granted" && <button type="button" onClick={sendTestNotification}>{t("Test")}</button>}</div><div className="notification-options">{[["leaveAlerts","Leave-time alerts","Know when to head out"],["deadlineAlerts","Deadline reminders","One day and two hours before"],["tomorrowOverview","Tomorrow overview","Every evening at 20:00"]].map(([key,title,copy]) => <button type="button" key={key} onClick={() => setDraft({...draft, [key]: !draft[key as keyof Preferences]})}><span><strong>{t(title)}</strong><small>{t(copy)}</small></span><i className={`switch ${draft[key as keyof Preferences] ? "on" : ""}`}><b/></i></button>)}</div><p className="notification-footnote">{t("Missed reminders appear the next time you open Campus. Fully closed background alerts will be added with server push.")}</p></>}
+    <button className="primary-button" type="submit">{t("Save changes")}</button>
   </form></div>;
 }
 
@@ -337,7 +352,10 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
     const target = accountKey(name); const legacy = `campus:${name}`;
     if (localStorage.getItem(target) === null && localStorage.getItem(legacy) !== null) localStorage.setItem(target, localStorage.getItem(legacy)!);
   });
-  const [view, setView] = useState<View>("today");
+  const [view, setView] = useState<View>(() => {
+    const requested = new URLSearchParams(window.location.search).get("view");
+    return requested === "schedule" || requested === "deadlines" || requested === "more" ? requested : "today";
+  });
   const [addMode, setAddMode] = useState<AddMode>(null);
   const [editingItem, setEditingItem] = useState<AddedItem | null>(null);
   const [selectedScheduleItem, setSelectedScheduleItem] = useState<ScheduleItem | null>(null);
@@ -352,6 +370,8 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
   const [checklist, setChecklist] = useState<Record<string, boolean>>({ laptop: true, assignment: false, umbrella: false, bottle: true });
   const [dark, setDark] = useState(() => localStorage.getItem(accountKey("theme")) === "dark");
   const [cloudReady, setCloudReady] = useState(false);
+  const [notificationPermission, setNotificationPermission] = useState<DeviceNotificationState>(() => "Notification" in window ? Notification.permission : "unsupported");
+  const [reminderQueue, setReminderQueue] = useState<CampusReminder[]>([]);
   const doneCount = useMemo(() => tasks.filter(task => task.done).length, [tasks]);
   const deadlineTasks = useMemo<Task[]>(() => [...tasks, ...added.map(item => { const meta = deadlineMeta(item.date, item.time); return {id:item.id, title:item.title, course:item.kind, due:meta.label, tone:meta.tone, sortAt:meta.sortAt, done:Boolean(item.done)}; })].filter(item => !item.done).sort((a, b) => (a.sortAt ?? Number.MAX_SAFE_INTEGER) - (b.sortAt ?? Number.MAX_SAFE_INTEGER)).slice(0, 3), [tasks, added]);
   useEffect(() => {
@@ -387,22 +407,51 @@ function CampusApp({ userId, onSignOut }: { userId: string; onSignOut: () => voi
     return () => controller.abort();
   }, [preferences.home, preferences.homeLat, preferences.homeLon]);
   useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; localStorage.setItem(accountKey("theme"), dark ? "dark" : "light"); }, [dark]);
+  useEffect(() => {
+    if (!cloudReady || !preferences.onboardingComplete) return;
+    const seenKey = `campus:${userId}:reminders-seen`;
+    const checkReminders = () => {
+      let seen = new Set<string>();
+      try { seen = new Set(JSON.parse(localStorage.getItem(seenKey) || "[]")); } catch { /* Start with a clean reminder history. */ }
+      const due = collectDueReminders(schedule, added, preferences, new Date(), COMMUTE_MINUTES, language).filter(reminder => !seen.has(reminder.id));
+      if (!due.length) return;
+      due.forEach(reminder => seen.add(reminder.id));
+      localStorage.setItem(seenKey, JSON.stringify([...seen].slice(-250)));
+      setReminderQueue(current => [...current, ...due.filter(reminder => !current.some(existing => existing.id === reminder.id))]);
+      due.forEach(reminder => { void showDeviceNotification(reminder); });
+    };
+    checkReminders();
+    const timer = window.setInterval(checkReminders, 30000);
+    const checkWhenVisible = () => { if (document.visibilityState === "visible") checkReminders(); };
+    document.addEventListener("visibilitychange", checkWhenVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", checkWhenVisible); };
+  }, [cloudReady, schedule, added, preferences, language, userId]);
   if (!cloudReady) return <main className="auth-page"><div className="auth-loading">Loading your campus…</div></main>;
   if (!preferences.onboardingComplete) return <Onboarding preferences={preferences} save={setPreferences} signOut={onSignOut}/>;
   function navigate(next: View) { setView(next); window.scrollTo({top: 0, behavior: "smooth"}); }
   const toggleTask = (id: number) => setTasks(items => items.map(item => item.id === id ? {...item, done: !item.done} : item));
   const toggleAdded = (id: number) => setAdded(items => items.map(item => item.id === id ? {...item, done: !item.done} : item));
   const toggleDeadline = (id: number) => { toggleTask(id); toggleAdded(id); };
+  async function requestNotificationPermission() {
+    if (!("Notification" in window)) { setNotificationPermission("unsupported"); return; }
+    const result = await Notification.requestPermission();
+    setNotificationPermission(result);
+    if (result === "granted") await showDeviceNotification({ id: "campus-enabled", title: t("Campus reminders are on"), body: t("You will receive the reminders enabled below."), view: "today" });
+  }
+  function sendTestNotification() {
+    void showDeviceNotification({ id: `campus-test-${Date.now()}`, title: t("Test reminder"), body: t("Campus notifications are working on this device."), view: "today" });
+  }
   return <div className="app-shell">
     <aside className="sidebar"><button className="brand" onClick={() => navigate("today")} aria-label="Campus home"><span><Icon name="book" size={19}/></span><strong>campus</strong></button><nav><NavButton active={view === "today"} icon="sun" label={t("Today")} onClick={() => navigate("today")}/><NavButton active={view === "schedule"} icon="calendar" label={t("Schedule")} onClick={() => navigate("schedule")}/><button className="add-button" onClick={() => setAddMode("choose")}><Icon name="plus"/><span>{t("Add new")}</span></button><NavButton active={view === "deadlines"} icon="flag" label={t("Deadlines")} onClick={() => navigate("deadlines")}/><NavButton active={view === "more"} icon="grid" label={t("More")} onClick={() => navigate("more")}/></nav><div className="semester-card"><span>SEMESTER PROGRESS</span><div><i style={{width:"38%"}}/></div><p><b>Week 5</b> of 13</p></div><button className="sidebar-profile" onClick={() => navigate("more")}><span>{preferences.name.split(" ").map(word => word[0]).join("").slice(0,2).toUpperCase()}</span><div><strong>{preferences.name.split(" ")[0]}</strong><small>{doneCount ? `${doneCount} task${doneCount > 1 ? "s" : ""} done` : preferences.programme}</small></div><Icon name="chevron" size={15}/></button></aside>
     <main className="main-content"><header className="mobile-header"><button className="brand" onClick={() => navigate("today")}><span><Icon name="book" size={18}/></span><strong>campus</strong></button><button className="avatar-button" onClick={() => navigate("more")}>{preferences.name.split(" ").map(word => word[0]).join("").slice(0,2).toUpperCase()}</button></header>{view === "today" && <TodayView tasks={deadlineTasks} toggleTask={toggleDeadline} checklist={checklist} toggleChecklist={key => setChecklist(items => ({...items, [key]: !items[key]}))} goSchedule={() => navigate("schedule")} goDeadlines={() => navigate("deadlines")} openPanel={setSettingsPanel} schedule={schedule} preferences={preferences} weather={weather}/>} {view === "schedule" && <ScheduleView schedule={schedule} preferences={preferences} openImport={() => setShowImport(true)} openItem={setSelectedScheduleItem}/>} {view === "deadlines" && <DeadlinesView tasks={tasks} toggleTask={toggleTask} added={added} toggleAdded={toggleAdded} deleteAdded={id => setAdded(items => items.filter(item => item.id !== id))} editAdded={item => { setEditingItem(item); setAddMode(null); }} openAdd={() => setAddMode("deadline")}/>} {view === "more" && <MoreView dark={dark} setDark={setDark} preferences={preferences} hasSchedule={schedule.length > 0} openImport={() => setShowImport(true)} openPanel={setSettingsPanel} onSignOut={onSignOut} changeLanguage={next => { setLanguage(next); setPreferences(current => ({...current, language:next})); }}/>}<footer>Campus Companion · Built for busy student days</footer></main>
     <nav className="bottom-nav"><NavButton active={view === "today"} icon="sun" label={t("Today")} onClick={() => navigate("today")}/><NavButton active={view === "schedule"} icon="calendar" label={t("Schedule")} onClick={() => navigate("schedule")}/><button className="mobile-add" onClick={() => setAddMode("choose")} aria-label={t("Add new")}><Icon name="plus" size={25}/></button><NavButton active={view === "deadlines"} icon="flag" label={t("Deadlines")} onClick={() => navigate("deadlines")}/><NavButton active={view === "more"} icon="grid" label={t("More")} onClick={() => navigate("more")}/></nav>
+    {reminderQueue[0] && <aside className={`reminder-toast ${reminderQueue[0].kind}`} role="status"><span className="reminder-toast-icon"><Icon name={reminderQueue[0].kind === "deadline" ? "flag" : reminderQueue[0].kind === "leave" ? "walk" : "sun"} size={19}/></span><div><strong>{reminderQueue[0].title}</strong><p>{reminderQueue[0].body}</p><button onClick={() => { navigate(reminderQueue[0].view); setReminderQueue(current => current.slice(1)); }}>{t("View reminder")}</button></div><button className="reminder-dismiss" aria-label={t("Dismiss")} onClick={() => setReminderQueue(current => current.slice(1))}>×</button></aside>}
     {addMode === "choose" && <AddChoiceModal close={() => setAddMode(null)} choose={setAddMode}/>}
     {(addMode === "deadline" || addMode === "pickup" || editingItem) && <AddModal initial={editingItem} defaultKind={addMode === "pickup" ? "Pickup" : "Assignment"} close={() => { setAddMode(null); setEditingItem(null); }} saveItem={item => setAdded(items => editingItem ? items.map(existing => existing.id === item.id ? item : existing) : [item, ...items])}/>}
     {selectedScheduleItem && <ScheduleDetailsModal item={selectedScheduleItem} close={() => setSelectedScheduleItem(null)} edit={() => { setEditingScheduleItem(selectedScheduleItem); setSelectedScheduleItem(null); }} remove={() => { if (window.confirm(`Delete ${selectedScheduleItem.title}?`)) { setSchedule(items => items.filter(item => item.id !== selectedScheduleItem.id)); setSelectedScheduleItem(null); } }}/>}
     {(addMode === "class" || addMode === "exam" || editingScheduleItem) && <ManualScheduleModal initial={editingScheduleItem} kind={editingScheduleItem?.type.toLowerCase() === "exam" || addMode === "exam" ? "Exam" : "Class"} universityLocation={preferences.universityLocation} close={() => { setAddMode(null); setEditingScheduleItem(null); }} save={item => { setSchedule(items => (editingScheduleItem ? items.map(existing => existing.id === item.id ? item : existing) : [...items, item]).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`))); setView("schedule"); }}/>}
     {showImport && <ImportScheduleModal close={() => setShowImport(false)} importSchedule={(items, university) => { setSchedule(items); if (university) setPreferences(current => ({...current, university})); setView("schedule"); }}/>}
-    {settingsPanel && <SettingsPanelModal panel={settingsPanel} preferences={preferences} close={() => setSettingsPanel(null)} save={setPreferences}/>}
+    {settingsPanel && <SettingsPanelModal panel={settingsPanel} preferences={preferences} notificationPermission={notificationPermission} requestNotificationPermission={requestNotificationPermission} sendTestNotification={sendTestNotification} close={() => setSettingsPanel(null)} save={setPreferences}/>}
   </div>;
 }
 
