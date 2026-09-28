@@ -6,6 +6,7 @@ import { AuthScreen } from "./AuthScreen";
 import { supabase } from "./supabase";
 import { Language, LanguageProvider, useI18n } from "./i18n";
 import { CampusReminder, collectDueReminders } from "./reminders";
+import { AdminPage } from "./AdminPage";
 
 type View = "today" | "schedule" | "deadlines" | "more";
 type AddMode = "choose" | "deadline" | "class" | "exam" | "pickup" | null;
@@ -484,5 +485,6 @@ function CineDayAppContent() {
 }
 
 export function CineDayApp() {
+  if (window.location.pathname === "/admin") return <AdminPage/>;
   return <LanguageProvider><CineDayAppContent/></LanguageProvider>;
 }
