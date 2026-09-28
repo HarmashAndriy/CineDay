@@ -9,8 +9,8 @@ export default async function adminUsers(request: Request) {
   if (!isAdminConfigured()) return new Response(JSON.stringify({error:"The admin password has not been configured yet."}),{status:503,headers});
   if (!isAdminTokenValid(request.headers.get("authorization"))) return new Response(JSON.stringify({error:"Incorrect admin password."}),{status:401,headers});
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) return new Response(JSON.stringify({error:"Add SUPABASE_SERVICE_ROLE_KEY in Netlify to enable the user list."}),{status:503,headers});
+  const serviceKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return new Response(JSON.stringify({error:"Add SUPABASE_SECRET_KEY in Netlify to enable the user list."}),{status:503,headers});
   try {
     const supabase = createClient(url,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
     const [{data:authData,error:authError},{data:states,error:statesError}] = await Promise.all([supabase.auth.admin.listUsers({page:1,perPage:200}),supabase.from("user_app_state").select("user_id,preferences,schedule,added,tasks,updated_at")]);
