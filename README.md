@@ -5,7 +5,7 @@ A mobile-first student planning prototype that brings classes, deadlines, commut
 ## Included in this prototype
 
 - Today dashboard with next class, leave time, weather and packing context
-- Daily timeline and between-class go-home calculation
+- Daily timeline and between-class go-home calculation using Transitous, with a user-set fallback
 - Weekly schedule
 - USOS/iCalendar import from a private link or downloaded `.ics` file
 - Interactive deadlines and preparation checklist
@@ -13,7 +13,7 @@ A mobile-first student planning prototype that brings classes, deadlines, commut
 - Transport pass, timetable import and notification settings
 - Light and dark themes
 - Responsive desktop and mobile layouts
-- Device-local persistence for tasks and preferences
+- Supabase accounts and per-user cloud persistence
 
 ## Run locally
 
@@ -28,4 +28,4 @@ Create a production build with:
 pnpm build
 ```
 
-This is a frontend product prototype. Timetable import is functional and stored on-device; routing, live weather, notifications, accounts and cloud sync are currently represented as product states rather than connected services.
+Public-transport routing is provided by [Transitous](https://transitous.org/) using OpenStreetMap and open timetable data. Campus caches route results and falls back to the user's typical one-way trip time when routing is unavailable. This project is intended to remain open-source and non-commercial while it uses the community Transitous endpoint.
