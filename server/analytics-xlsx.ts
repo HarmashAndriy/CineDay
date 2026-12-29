@@ -108,6 +108,7 @@ function overviewRows(report: QuarterlyAnalyticsReport) {
       { cells: [{ value: "Період", style: 4 }, { value: period, style: 9 }, null, null, null] },
       { cells: [{ value: "Сформовано", style: 4 }, { value: new Date(report.generatedAt).toLocaleString("uk-UA", { timeZone: "Europe/Warsaw" }), style: 9 }, null, null, null] },
       { height: 34, cells: [{ value: "Примітка: один “відвідувач” — це один браузер. Залучена сесія має щонайменше 10 секунд активності або 2 перегляди сторінок.", style: 15 }, null, null, null, null] },
+      { height: 24, cells: [{ value: "Переходи до бронювання", style: 4 }, { value: report.summary.bookingClicks ?? 0, style: 5 }] },
     ] satisfies SheetRow[],
     merges: ["A1:E1", "A2:E2", "A4:E4", "A10:E10", "B11:E11", "B12:E12", "A13:E13"],
   };

@@ -24,6 +24,7 @@ const WARSAW_TIMEZONE = "Europe/Warsaw";
 type Counter = Record<string, number>;
 
 type DailyAnalytics = {
+  bookingClicks?: number;
   date: string;
   pageviews: number;
   sessions: number;
@@ -250,6 +251,24 @@ async function updateLiveSession(payload: AnalyticsTrackPayload, hashedVisitor: 
 
 export async function recordAnalytics(payload: AnalyticsTrackPayload) {
   const now = new Date();
+  if (payload.event === "booking-click") {
+    const analytics = store(ANALYTICS_STORE);
+    const { date } = dateParts(now);
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const current = await analytics.getWithMetadata(date, { type: "json", consistency: "strong" }) as {
+        data: DailyAnalytics;
+        etag?: string;
+      } | null;
+      const next = current ? { ...emptyDay(date), ...current.data } : emptyDay(date);
+      next.bookingClicks = (next.bookingClicks ?? 0) + 1;
+      next.updatedAt = now.toISOString();
+      const result = current?.etag
+        ? await analytics.setJSON(date, next, { onlyIfMatch: current.etag })
+        : await analytics.setJSON(date, next, { onlyIfNew: true });
+      if (result.modified) return;
+    }
+    throw new Error("Could not record booking click");
+  }
   const hashedVisitor = visitorHash(payload.visitorId);
   const { isNewSession, session } = await updateLiveSession(payload, hashedVisitor, now);
   if (payload.event === "pageview" || isNewSession || (payload.activeSeconds ?? 0) > 0) {
@@ -402,6 +421,8 @@ export async function getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
     liveWindowSeconds: LIVE_WINDOW_SECONDS,
     summary: {
       online: active.length,
+      bookingClicksToday: currentDay.bookingClicks ?? 0,
+      bookingClicks7d: daily.reduce((total, day) => total + (day.bookingClicks ?? 0), 0),
       visitorsToday: currentDay.visitors.length,
       pageviewsToday: currentDay.pageviews,
       visitors7d: allVisitors.size,
@@ -499,6 +520,7 @@ export async function getQuarterlyAnalytics(year: number, quarter: number): Prom
     endDate,
     summary: {
       visitors: visitors.size,
+      bookingClicks: daily.reduce((total, day) => total + (day.bookingClicks ?? 0), 0),
       pageviews: daily.reduce((total, day) => total + day.pageviews, 0),
       sessions: sessions.length,
       activeSeconds,
@@ -581,7 +603,7 @@ export function parseAnalyticsPayload(value: unknown): AnalyticsTrackPayload | n
     : "";
 
   if (
-    (payload.event !== "pageview" && payload.event !== "heartbeat")
+    (payload.event !== "pageview" && payload.event !== "heartbeat" && payload.event !== "booking-click")
     || !visitorIsValid
     || !path
     || !isAudienceLanguage(payload.language)
