@@ -325,6 +325,7 @@ function deviceLabel(key: string) {
 }
 
 function referrerLabel(key: string) {
+  if (key.startsWith("campaign-")) return `Campaign: ${key.slice(9)}`;
   if (key === "direct") return "Прямий перехід";
   if (key === "internal") return "Всередині сайту";
   if (key === "other") return "Інше";
