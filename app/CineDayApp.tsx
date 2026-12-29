@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AdminPage } from "./AdminPage";
 import type { AudienceLanguage, CityId, LanguageType, Movie, ScheduleResponse } from "./schedule-types";
 import { useAnalytics } from "./useAnalytics";
+import { SponsorBanner } from "./SponsorBanner";
 import { moviePath, parseFilmPath } from "./movie-route";
 import { movieDescription, movieMetadata } from "./movie-metadata";
 
@@ -400,6 +401,7 @@ function MovieCard({
             {screening.showtimes.map((showtime) => (
               <a
                 href={showtime.bookingUrl}
+                data-booking-link=""
                 key={showtime.sessionId}
                 target="_blank"
                 rel="noreferrer"
@@ -742,6 +744,7 @@ function SchedulePage({
           <a
             className="next-time"
             href={nextScreening.showtime.bookingUrl}
+            data-booking-link=""
             target="_blank"
             rel="noreferrer"
             aria-label={`${nextScreening.movie.title}, ${nextScreening.showtime.time}${nextScreening.showtime.priceFrom !== undefined ? `, ${priceFromLabel(nextScreening.showtime.priceFrom, language)}` : ""}. ${text(language, "Відкрити бронювання цього сеансу", "Open booking for this showtime")}`}
@@ -754,6 +757,7 @@ function SchedulePage({
         </section>
       )}
 
+      <SponsorBanner language={language} />
       <section className="movie-section" aria-labelledby="schedule-title" aria-busy={loading}>
         <div className="section-heading">
           <div>
@@ -912,6 +916,7 @@ function RepertoirePage({
         </p>
       </section>
 
+      <SponsorBanner language={language} />
       <section className="movie-section" aria-labelledby="repertoire-title" aria-busy={loading}>
         <div className="section-heading repertoire-heading">
           <div>
@@ -1190,6 +1195,7 @@ function FilmDetailPage({
                       {showtimes.map((showtime) => (
                         <a
                           href={showtime.bookingUrl}
+                          data-booking-link=""
                           key={showtime.sessionId}
                           target="_blank"
                           rel="noreferrer"

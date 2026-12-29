@@ -87,6 +87,15 @@ export function useAnalytics({
 
     sendAnalytics({ event: "pageview", ...basePayload() });
 
+    const bookingClick = (event: MouseEvent) => {
+      if (event.type === "auxclick" && event.button !== 1) return;
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest("a[data-booking-link]")) return;
+      sendAnalytics({ event: "booking-click", ...basePayload() });
+    };
+    document.addEventListener("click", bookingClick);
+    document.addEventListener("auxclick", bookingClick);
+
     let activeSince = document.visibilityState === "visible" ? performance.now() : null;
     const heartbeat = (includePresence = false) => {
       if (activeSince === null) {
@@ -113,6 +122,8 @@ export function useAnalytics({
     window.addEventListener("pagehide", pageHidden);
 
     return () => {
+      document.removeEventListener("click", bookingClick);
+      document.removeEventListener("auxclick", bookingClick);
       heartbeat();
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", visibilityChanged);

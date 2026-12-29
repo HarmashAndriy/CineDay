@@ -1,7 +1,7 @@
 import type { AudienceLanguage, CityId } from "./schedule-types";
 
 export type AnalyticsDevice = "mobile" | "tablet" | "desktop";
-export type AnalyticsEvent = "pageview" | "heartbeat";
+export type AnalyticsEvent = "pageview" | "heartbeat" | "booking-click";
 
 export type AnalyticsTrackPayload = {
   event: AnalyticsEvent;
@@ -67,6 +67,7 @@ export type QuarterlyAnalyticsReport = {
   startDate: string;
   endDate: string;
   summary: {
+    bookingClicks: number;
     visitors: number;
     pageviews: number;
     sessions: number;
@@ -90,6 +91,8 @@ export type AdminAnalyticsResponse = {
   generatedAt: string;
   liveWindowSeconds: number;
   summary: {
+    bookingClicksToday: number;
+    bookingClicks7d: number;
     online: number;
     visitorsToday: number;
     pageviewsToday: number;

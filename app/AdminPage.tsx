@@ -376,6 +376,12 @@ export function AdminPage() {
       {reportError && <div className="admin-banner" role="alert">{reportError}</div>}
 
       <section className="admin-metrics" aria-label="Основні показники">
+        <article className="admin-metric">
+          <span>Останні 7 днів</span>
+          <strong>{formatNumber(data.summary.bookingClicks7d ?? 0)}</strong>
+          <p>Переходи до бронювання</p>
+          <small>Сьогодні · {formatNumber(data.summary.bookingClicksToday ?? 0)}</small>
+        </article>
         <article className="admin-metric admin-metric-live">
           <span className="admin-live-pill"><i aria-hidden="true" /> LIVE</span>
           <strong>{formatNumber(data.summary.online)}</strong>
