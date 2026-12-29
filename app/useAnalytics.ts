@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { campaignSource } from "./acquisition";
 import type { AnalyticsDevice, AnalyticsTrackPayload } from "./analytics-types";
 import type { AudienceLanguage, CityId } from "./schedule-types";
 
@@ -32,6 +33,15 @@ function deviceType(): AnalyticsDevice {
 }
 
 function referrerHost() {
+  const campaign = campaignSource(window.location.search);
+  if (campaign) {
+    try { window.sessionStorage.setItem("cineday:entry-campaign:v1", campaign); } catch { /* storage unavailable */ }
+    return campaign;
+  }
+  try {
+    const saved = window.sessionStorage.getItem("cineday:entry-campaign:v1");
+    if (saved && /^campaign-[a-z0-9][a-z0-9-]{0,39}$/.test(saved)) return saved;
+  } catch { /* storage unavailable */ }
   if (!document.referrer) return "direct";
   try {
     const host = new URL(document.referrer).hostname.toLowerCase();

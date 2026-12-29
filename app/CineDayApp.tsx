@@ -6,6 +6,7 @@ import { AdminPage } from "./AdminPage";
 import type { AudienceLanguage, CityId, LanguageType, Movie, ScheduleResponse } from "./schedule-types";
 import { useAnalytics } from "./useAnalytics";
 import { SponsorBanner } from "./SponsorBanner";
+import { ShareFilm } from "./ShareFilm";
 import { moviePath, parseFilmPath } from "./movie-route";
 import { movieDescription, movieMetadata } from "./movie-metadata";
 
@@ -1158,6 +1159,7 @@ function FilmDetailPage({
             <h2>{text(language, "Про фільм", "About the film")}</h2>
             <p>{description}</p>
           </div>
+          <ShareFilm path={canonicalPath} language={language} title={movie.title} />
           <dl className="film-facts">
             <div><dt>{text(language, "Сеанси", "Showtimes")}</dt><dd>{showtimeCount}</dd></div>
             <div><dt>{text(language, "Кінотеатри", "Cinemas")}</dt><dd>{cinemaCount}</dd></div>
