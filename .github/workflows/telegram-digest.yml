@@ -44,7 +44,7 @@ jobs:
       - name: Preview digest without sending
         run: node --experimental-strip-types scripts/telegram-digest.mjs
   publish:
-    if: vars.TELEGRAM_PUBLISH_ENABLED == 'true'
+    if: github.event_name == 'schedule' && vars.TELEGRAM_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
