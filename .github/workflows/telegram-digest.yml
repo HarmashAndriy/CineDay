@@ -1,0 +1,33 @@
+name: Telegram digest
+on:
+  schedule:
+    - cron: "0 9 * * 4"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: telegram-digest
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: vars.TELEGRAM_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Publish Ukrainian digest
+        run: node --experimental-strip-types scripts/telegram-digest.mjs
+        env:
+          TELEGRAM_SEND: "1"
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID_UK }}
+      - name: Publish English digest
+        if: vars.TELEGRAM_EN_ENABLED == 'true'
+        run: node --experimental-strip-types scripts/telegram-digest.mjs
+        env:
+          DIGEST_LANGUAGE: en
+          TELEGRAM_SEND: "1"
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID_EN }}
