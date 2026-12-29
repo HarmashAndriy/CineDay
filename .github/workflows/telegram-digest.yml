@@ -9,6 +9,40 @@ concurrency:
   group: telegram-digest
   cancel-in-progress: false
 jobs:
+  preview:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify bot permissions without posting
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID_UK }}
+        run: |
+          node --input-type=module <<'NODE'
+          const token = process.env.TELEGRAM_BOT_TOKEN;
+          const chat = process.env.TELEGRAM_CHAT_ID;
+          if (!token || !chat) throw new Error("Missing Telegram configuration");
+          async function call(method, body) {
+            const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+              method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+            });
+            const data = await response.json();
+            if (!data.ok) throw new Error(`Telegram ${method} failed`);
+            return data.result;
+          }
+          const bot = await call("getMe", {});
+          const member = await call("getChatMember", { chat_id: chat, user_id: bot.id });
+          if (member.status !== "administrator" || !member.can_post_messages) {
+            throw new Error("Bot lacks channel posting permission");
+          }
+          console.log("Telegram posting permission verified");
+          NODE
+      - name: Preview digest without sending
+        run: node --experimental-strip-types scripts/telegram-digest.mjs
   publish:
     if: vars.TELEGRAM_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
