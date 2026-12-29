@@ -343,6 +343,14 @@ function SiteHeader({
         <a className={activePage === "repertoire" ? "active" : ""} href="/repertuar" aria-current={activePage === "repertoire" ? "page" : undefined}>
           {text(language, "Репертуар", "Repertoire")}
         </a>
+        <a
+          href="https://t.me/kinoden_pl"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={language === "uk" ? "КіноДень у Telegram" : "CineDay on Telegram (Ukrainian)"}
+        >
+          Telegram
+        </a>
       </nav>
     </header>
   );
